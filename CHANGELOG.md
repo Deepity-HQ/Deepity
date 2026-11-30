@@ -14,6 +14,8 @@ earlier history.
 
 ### Added
 
+- Bidirectional predictive coding (Oliviers, Tang and Bogacz, arXiv 2505.23415) as an opt-in `FullPCN` extra: `configure(use_bpc=True, bpc_alpha_gen=..., bpc_alpha_disc=..., bpc_input_activation=...)`. Every layer also learns top-down weights, so one network classifies (`predict`) and generates (`generate(labels)`). It replaces DKP feedback, is CPU float32/float64 only, and cannot combine with muPC scaling, residual connections, ePC or cross-entropy. Off by default: no extra buffers, no extra random draws, and model files are unchanged. `tests/tBidirectionalPCVerify.cpp` checks every weight and state gradient against finite differences.
+
 - `SequentialPCN(..., device="cuda")`, and a `DiscriminativePCNetwork(batch_size, device)` binding. `tests/pyGpuCheckpointVerify.py` covers it (not yet run on a GPU).
 
 - `tests/tFullConvPCNetworkModelIOCudaVerify.cpp`: a GPU checkpoint-resume check for `FullConvPCNetwork` (CUDA builds only, run by hand; not yet run on a GPU).

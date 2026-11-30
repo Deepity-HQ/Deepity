@@ -243,6 +243,16 @@ void BindFullPCNetworkT(nb::module_& m, const char* className)
       .def("set_use_cross_entropy", &NetT::SetUseCrossEntropy, nb::arg("enabled"),
            "Enables softmax cross-entropy energy on the terminal layer only "
            "(plain Gaussian energy everywhere else). OFF by default.")
+      .def(
+          "set_use_bidirectional",
+          [](NetT& self, bool enabled, AccumT alpha_gen, AccumT alpha_disc,
+             const std::string& input_activation)
+          { self.SetUseBidirectional(enabled, alpha_gen, alpha_disc, resolveActEnum(input_activation)); },
+          nb::arg("enabled"), nb::arg("alpha_gen") = AccumT(0.01), nb::arg("alpha_disc") = AccumT(1),
+          nb::arg("input_activation") = "tanh",
+          "Enables bidirectional PC: every layer also learns top-down weights, and the "
+          "bottom-up and top-down errors are weighted by alpha_disc and alpha_gen. Replaces "
+          "DKP direct feedback. CPU only. Only takes effect if set before compile(). OFF by default.")
       .def("compile", &NetT::Compile,
            "Loads all layers into one contiguous block of memory. Also "
            "applies set_use_mu_pc_scaling()/set_use_residual_connections()'s "
@@ -343,6 +353,23 @@ void BindFullPCNetworkT(nb::module_& m, const char* className)
           "Forward prediction: clamp input, settle for `inference_steps` "
           "iterations with no DFA perturbation and no target clamped.\n"
           "@return The terminal layer's beliefs.")
+      .def(
+          "generate",
+          [](NetT& self, TArray<AccumT> y, int inference_steps) -> nb::object
+          {
+            std::vector<T> yvec(y.data(), y.data() + y.size());
+            std::vector<T> result = self.Generate(yvec, inference_steps);
+            LayerT* input = self.GetLayers().front().get();
+            auto shape = {(size_t)input->GetBatchSize(), (size_t)input->GetInputSize()};
+            if constexpr (!std::is_same_v<T, AccumT>)
+              return nb::cast(DecodeCopyToNewArray<T, AccumT>(result.data(), shape));
+            else
+              return nb::cast(CopyToNewArray(result.data(), shape));
+          },
+          nb::arg("y"), nb::arg("inference_steps"),
+          "bPC generation: clamp the terminal layer to `y`, leave the input layer free and "
+          "settle for `inference_steps` iterations.\n"
+          "@return The input layer's beliefs.")
       .def_prop_ro("batch_size", &NetT::GetBatchSize, "Number of samples processed per call.")
       .def_prop_ro("layers",
                    [](NetT& self)

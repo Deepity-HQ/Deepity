@@ -112,6 +112,29 @@ void FullPCLayerT<T, AccumT>::BindMemory(ArenaT& arena)
     BindLearningRateStateT(tPsi_device, fl_device, fl);
   }
 
+  if (useBidirectional)
+  {
+    if (nextSize == 0)
+      feedbackScratch.assign(own_state_size, AccumT(0)); // receives the layer below's down-feedback
+    else
+    {
+      const size_t wd_size = size * nextSize;
+      Wd = arena.Allocate(wd_size);
+      bd = arena.Allocate(size);
+      muDown = arena.Allocate(own_state_size);
+      preactDown = arena.Allocate(own_state_size);
+      eDown = arena.Allocate(own_state_size);
+      derivScratchDown.assign(own_state_size, AccumT(0));
+      downDelta.assign(own_state_size, AccumT(0));
+      backend->Zero(bd, size);
+      backend->Zero(muDown, own_state_size);
+      backend->Zero(preactDown, own_state_size);
+      backend->Zero(eDown, own_state_size);
+      BindAdamStateT(wd_size, grad_Wd, m_Wd, v_Wd);
+      BindAdamStateT(size, grad_bd, m_bd, v_bd);
+    }
+  }
+
   ReleaseLocalArenaIfForeignT<T>(localArena, arena);
 }
 
@@ -152,6 +175,9 @@ size_t FullPCLayerT<T, AccumT>::GetRequiredElements() const noexcept
 
     total += pad16(direct_size) * 3;
     total += pad16(1) * 2;
+
+    if (useBidirectional)
+      total += pad16((size_t)size * nextSize) + pad16(size) + pad16(own_state_size) * 3;
   }
 
   return total;
@@ -173,10 +199,15 @@ void FullPCLayerT<T, AccumT>::RandomizeWeights(std::mt19937& seedGenerator,
 
   uint32_t seedW = seedDist(seedGenerator);
   uint32_t seedPsi = seedDist(seedGenerator);
+  // Drawn last and only when bPC is on, so a plain layer's seed sequence is unchanged.
+  uint32_t seedWd = useBidirectional ? seedDist(seedGenerator) : 0;
 
   RandomizeWithDistributionT<T, AccumT>(backend.get(), W, Wsz, distribution, seedW, AccumT(0),
                                         limit);
   backend->RandomizeNormal(Psi, Psisz, AccumT(0), limPsi, seedPsi);
+  if (useBidirectional)
+    RandomizeWithDistributionT<T, AccumT>(backend.get(), Wd, Wsz, distribution, seedWd, AccumT(0),
+                                          std::sqrt(AccumT(2) / AccumT(size + nextSize)));
 }
 
 template <typename T, typename AccumT>
@@ -185,15 +216,27 @@ void FullPCLayerT<T, AccumT>::EnsureStateDictStaging() const noexcept
   hostW.resize(nextSize * size);
   hostB.resize(nextSize);
   hostPsi.resize((nextSize > 0 ? size : 0) * terminalSize);
+  if (useBidirectional && nextSize > 0)
+  {
+    hostWd.resize(size * nextSize);
+    hostBd.resize(size);
+  }
 }
 
 template <typename T, typename AccumT>
 std::map<std::string, TensorDescriptorT<T>> FullPCLayerT<T, AccumT>::GetStateDict() const
 {
   EnsureStateDictStaging();
-  return {{"W", {hostW.data(), std::vector<size_t>{nextSize, size}}},
-          {"b", {hostB.data(), std::vector<size_t>{nextSize}}},
-          {"Psi", {hostPsi.data(), std::vector<size_t>{nextSize > 0 ? size : 0, terminalSize}}}};
+  std::map<std::string, TensorDescriptorT<T>> dict{
+      {"W", {hostW.data(), std::vector<size_t>{nextSize, size}}},
+      {"b", {hostB.data(), std::vector<size_t>{nextSize}}},
+      {"Psi", {hostPsi.data(), std::vector<size_t>{nextSize > 0 ? size : 0, terminalSize}}}};
+  if (useBidirectional && nextSize > 0)
+  {
+    dict["Wd"] = {hostWd.data(), std::vector<size_t>{size, nextSize}};
+    dict["bd"] = {hostBd.data(), std::vector<size_t>{size}};
+  }
+  return dict;
 }
 
 template <typename T, typename AccumT>
@@ -203,9 +246,19 @@ std::map<std::string, TensorDescriptorT<AccumT>> FullPCLayerT<T, AccumT>::GetOpt
     return {};
   auto ptr = [](const std::vector<AccumT>& v) { return const_cast<AccumT*>(v.data()); };
   const std::vector<size_t> wShape{nextSize, size}, bShape{nextSize}, psiShape{size, terminalSize};
-  return {{"weight.m", {ptr(m_W), wShape}},   {"weight.v", {ptr(v_W), wShape}},
-          {"bias.m", {ptr(m_b), bShape}},     {"bias.v", {ptr(v_b), bShape}},
-          {"psi.m", {ptr(m_Psi), psiShape}},  {"psi.v", {ptr(v_Psi), psiShape}}};
+  std::map<std::string, TensorDescriptorT<AccumT>> dict{
+      {"weight.m", {ptr(m_W), wShape}},   {"weight.v", {ptr(v_W), wShape}},
+      {"bias.m", {ptr(m_b), bShape}},     {"bias.v", {ptr(v_b), bShape}},
+      {"psi.m", {ptr(m_Psi), psiShape}},  {"psi.v", {ptr(v_Psi), psiShape}}};
+  if (useBidirectional)
+  {
+    const std::vector<size_t> wdShape{size, nextSize}, bdShape{size};
+    dict["down_weight.m"] = {ptr(m_Wd), wdShape};
+    dict["down_weight.v"] = {ptr(v_Wd), wdShape};
+    dict["down_bias.m"] = {ptr(m_bd), bdShape};
+    dict["down_bias.v"] = {ptr(v_bd), bdShape};
+  }
+  return dict;
 }
 
 template <typename T, typename AccumT>
@@ -225,6 +278,11 @@ void FullPCLayerT<T, AccumT>::SyncStateDictFromDevice() const
   backend->CopyToHost(hostW.data(), W, hostW.size());
   backend->CopyToHost(hostB.data(), b, hostB.size());
   backend->CopyToHost(hostPsi.data(), Psi, hostPsi.size());
+  if (useBidirectional)
+  {
+    backend->CopyToHost(hostWd.data(), Wd, hostWd.size());
+    backend->CopyToHost(hostBd.data(), bd, hostBd.size());
+  }
 }
 
 template <typename T, typename AccumT>
@@ -235,6 +293,11 @@ void FullPCLayerT<T, AccumT>::SyncStateDictToDevice()
   backend->CopyFromHost(W, hostW.data(), hostW.size());
   backend->CopyFromHost(b, hostB.data(), hostB.size());
   backend->CopyFromHost(Psi, hostPsi.data(), hostPsi.size());
+  if (useBidirectional)
+  {
+    backend->CopyFromHost(Wd, hostWd.data(), hostWd.size());
+    backend->CopyFromHost(bd, hostBd.data(), hostBd.size());
+  }
 }
 
 template <typename T, typename AccumT>
@@ -247,7 +310,7 @@ AccumT FullPCLayerT<T, AccumT>::CalculateState(bool needEnergy) noexcept
     backend->Zero(e, N);
     if (nextSize > 0)
       ComputeMuOnly();
-    return AccumT(0);
+    return useBidirectional ? ComputeDownError(needEnergy) : AccumT(0);
   }
 
   AccumT totalEnergy(0);
@@ -270,6 +333,12 @@ AccumT FullPCLayerT<T, AccumT>::CalculateState(bool needEnergy) noexcept
 
   if (nextSize > 0)
     ComputeMuOnly();
+
+  if (useBidirectional)
+  {
+    backend->Scale(e, N, alphaDisc);
+    totalEnergy = totalEnergy * alphaDisc + ComputeDownError(needEnergy);
+  }
 
   return needEnergy ? totalEnergy : AccumT(0);
 }
@@ -363,6 +432,13 @@ template <typename T, typename AccumT> void FullPCLayerT<T, AccumT>::UpdateState
           feedbackScratch.data(),
           (int)size);
 
+      if (useBidirectional)
+      {
+        backend->AxpyIntoAccum(feedbackScratch.data(), eDown, N, AccumT(-1));
+        if (layerBelow != nullptr)
+          layerBelow->AccumulateDownFeedback(feedbackScratch.data(), AccumT(1));
+      }
+
       if (useMomentum)
       {
         backend->AxpyIntoAccum(feedbackScratch.data(), e, N, AccumT(-1));
@@ -383,6 +459,11 @@ template <typename T, typename AccumT> void FullPCLayerT<T, AccumT>::UpdateState
   else
   {
     backend->AxpyInto(z, e, N, -ir);
+    if (useBidirectional && layerBelow != nullptr)
+    {
+      layerBelow->AccumulateDownFeedback(feedbackScratch.data(), AccumT(0));
+      backend->AxpyIntoFromAccum(z, feedbackScratch.data(), N, ir);
+    }
   }
 }
 
@@ -493,6 +574,13 @@ template <typename T, typename AccumT> void FullPCLayerT<T, AccumT>::UpdateWeigh
   }
   }
 
+  // bPC's top-down weights take the place of DKP's direct feedback, so Psi stays untouched.
+  if (useBidirectional)
+  {
+    UpdateDownWeights();
+    return;
+  }
+
   switch (optPsi)
   {
   case OptimizerType::SGD:
@@ -543,6 +631,124 @@ template <typename T, typename AccumT> void FullPCLayerT<T, AccumT>::UpdateWeigh
       backend->AdamStep(Psi, grad_Psi.data(), m_Psi.data(), v_Psi.data(), num_weights_psi,
                         &tPsi_device, &fl_device);
 
+    break;
+  }
+  }
+}
+
+template <typename T, typename AccumT> void FullPCLayerT<T, AccumT>::ComputeDownMu() noexcept
+{
+  if (!useBidirectional || nextSize == 0)
+    return;
+
+  const size_t N = batchSize * size;
+  backend->MatMul(
+      /*transA=*/false,
+      /*transB=*/true,
+      (int)batchSize,
+      (int)size,
+      (int)nextSize,
+      AccumT(1),
+      layerAbove->GetBeliefs(),
+      (int)nextSize,
+      Wd,
+      (int)nextSize,
+      AccumT(0),
+      muDown,
+      (int)size);
+  backend->AddBiasBroadcast(muDown, bd, batchSize, size);
+  backend->Copy(preactDown, muDown, N);
+  backend->Activation(downActivation, muDown, N);
+}
+
+template <typename T, typename AccumT>
+AccumT FullPCLayerT<T, AccumT>::ComputeDownError(bool needEnergy) noexcept
+{
+  if (!useBidirectional || nextSize == 0)
+    return AccumT(0);
+
+  const size_t N = batchSize * size;
+  ComputeDownMu();
+
+  AccumT energy(0);
+  if (needEnergy)
+    energy = alphaGen * backend->ComputeErrorAndEnergy(eDown, z, muDown, N);
+  else
+    backend->ComputeError(eDown, z, muDown, N);
+  backend->Scale(eDown, N, alphaGen);
+
+  backend->ActivationDerivativeIntoAccum(ToDerivativeType(downActivation), derivScratchDown.data(),
+                                         preactDown, N);
+  backend->MultiplyIntoAccum(downDelta.data(), eDown, derivScratchDown.data(), N);
+  return energy;
+}
+
+template <typename T, typename AccumT>
+void FullPCLayerT<T, AccumT>::AccumulateDownFeedback(AccumT* dst, AccumT beta) noexcept
+{
+  backend->MatMulAccumMixed(
+      /*transA=*/false,
+      /*transB=*/false,
+      (int)batchSize,
+      (int)nextSize,
+      (int)size,
+      AccumT(1),
+      downDelta.data(),
+      (int)size,
+      Wd,
+      (int)nextSize,
+      beta,
+      dst,
+      (int)nextSize);
+}
+
+template <typename T, typename AccumT> void FullPCLayerT<T, AccumT>::UpdateDownWeights() noexcept
+{
+  const size_t wdSize = size * nextSize;
+  const T* zAbove = layerAbove->GetBeliefs();
+
+  auto sumRowsIntoGradBd = [&]()
+  {
+    std::fill(grad_bd.begin(), grad_bd.begin() + size, AccumT(0));
+    for (size_t bi = 0; bi < batchSize; ++bi)
+      for (size_t i = 0; i < size; ++i)
+        grad_bd[i] += downDelta[bi * size + i];
+  };
+
+  switch (opt)
+  {
+  case OptimizerType::SGD:
+  {
+    if (lmbda > AccumT(0))
+      backend->Scale(Wd, wdSize, AccumT(1) - lmbda);
+    backend->MatMulAccumMixed(
+        /*transA=*/true, /*transB=*/false, (int)size, (int)nextSize, (int)batchSize, AccumT(1),
+        downDelta.data(), (int)size, zAbove, (int)nextSize, AccumT(0), grad_Wd.data(),
+        (int)nextSize);
+    backend->AxpyIntoFromAccum(Wd, grad_Wd.data(), wdSize, lr / AccumT(batchSize));
+    sumRowsIntoGradBd();
+    backend->AxpyIntoFromAccum(bd, grad_bd.data(), size, lr / AccumT(batchSize));
+    break;
+  }
+  case OptimizerType::ADAM:
+  case OptimizerType::ADAMW:
+  {
+    // UpdateWeights() already advanced t_device for this step.
+    backend->MatMulAccumMixed(
+        /*transA=*/true, /*transB=*/false, (int)size, (int)nextSize, (int)batchSize, AccumT(-1),
+        downDelta.data(), (int)size, zAbove, (int)nextSize, AccumT(0), grad_Wd.data(),
+        (int)nextSize);
+    sumRowsIntoGradBd();
+    for (size_t i = 0; i < size; ++i)
+      grad_bd[i] = -grad_bd[i];
+
+    if (opt == OptimizerType::ADAMW)
+      backend->AdamWStep(Wd, grad_Wd.data(), m_Wd.data(), v_Wd.data(), wdSize, &t_device,
+                         &lr_device, lmbda);
+    else
+      backend->AdamStep(Wd, grad_Wd.data(), m_Wd.data(), v_Wd.data(), wdSize, &t_device,
+                        &lr_device);
+    backend->AdamStep(bd, grad_bd.data(), m_bd.data(), v_bd.data(), size, &t_device, &lr_device);
     break;
   }
   }
@@ -692,6 +898,8 @@ template <typename T, typename AccumT> void FullPCLayerT<T, AccumT>::ResetState(
   backend->Zero(e, N);
   if (v)
     backend->Zero(v, N);
+  if (eDown)
+    backend->Zero(eDown, N);
 }
 
 template class FullPCLayerT<float, float>;

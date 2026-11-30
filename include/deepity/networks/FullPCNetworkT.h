@@ -78,6 +78,23 @@ public:
     useResidualConnections = enabled;
   }
 
+  /// @brief Enables bidirectional PC (bPC, Oliviers, Tang & Bogacz, arXiv 2505.23415): every
+  /// layer also learns top-down weights that predict its own state from the layer above, and
+  /// the bottom-up and top-down errors are weighted by alphaDisc and alphaGen. Replaces DKP's
+  /// direct feedback. CPU only; incompatible with muPC scaling, residual connections, ePC and
+  /// cross-entropy. Must be set before Compile(). OFF by default.
+  /// @param inputActivation Activation of the top-down prediction of the input layer (tanh for
+  /// data in [-1, 1], linear for unbounded data). Deeper edges reuse the bottom-up activation.
+  void SetUseBidirectional(bool enabled, AccumT alphaGen = AccumT(0.01),
+                           AccumT alphaDisc = AccumT(1),
+                           ActivationType inputActivation = ActivationType::TANH)
+  {
+    useBidirectional = enabled;
+    bpcAlphaGen = alphaGen;
+    bpcAlphaDisc = alphaDisc;
+    bpcInputActivation = inputActivation;
+  }
+
   /// @brief Randomizes the weights (W and Psi) of each layer.
   void RandomizeWeights(std::mt19937& rng, const char* distribution = "normal")
   {
@@ -123,6 +140,8 @@ public:
   /// error.
   void DirectFeedbackUpdate() noexcept
   {
+    if (useBidirectional)
+      return;
     for (size_t i = 0; i + 1 < layers.size(); ++i)
       layers[i]->ComputeMuOnly();
     for (size_t i = 0; i < layers.size() - 1; ++i)
@@ -184,6 +203,10 @@ public:
 
   void UpdateWeights() noexcept
   {
+    // bPC's weight gradients need the errors at the settled state, not the last step's start.
+    if (useBidirectional)
+      for (auto& l : layers)
+        l->CalculateState(false);
     // Refreshes preact against the current z before computing gradients.
     for (size_t i = 0; i + 1 < layers.size(); ++i)
       layers[i]->ComputeMuOnly();
@@ -398,6 +421,35 @@ public:
     return result;
   }
 
+  /// @brief bPC generation: clamps the terminal layer to `y`, leaves the input layer free,
+  /// starts from a top-down sweep and settles, then returns the input layer's beliefs.
+  /// @throws std::logic_error if bPC is off.
+  std::vector<T> Generate(const std::vector<T>& y, int inferenceSteps)
+  {
+    if (!useBidirectional)
+      throw std::logic_error("FullPCNetworkT::Generate(): needs SetUseBidirectional(true) before Compile().");
+
+    ResetState();
+    layers.front()->UnclampState();
+    GetTerminalLayer()->ClampState(y);
+
+    for (size_t i = layers.size() - 1; i-- > 0;)
+    {
+      layers[i]->ComputeDownMu();
+      backend->Copy(layers[i]->GetBeliefs(), layers[i]->GetDownMu(),
+                    layers[i]->GetBatchSize() * layers[i]->GetInputSize());
+    }
+    for (int t = 0; t < inferenceSteps; t++)
+      Step(false);
+    GetTerminalLayer()->UnclampState();
+
+    FullPCLayerT<T, AccumT>* input = layers.front().get();
+    const size_t count = input->GetBatchSize() * input->GetInputSize();
+    std::vector<T> result(count);
+    backend->CopyToHost(result.data(), input->GetBeliefs(), count);
+    return result;
+  }
+
   /// @brief Loads all layers into one contiguous block of memory and
   /// wires layerAbove/layerBelow/terminalLayer across every layer. If
   /// useMuPCScaling, computes and applies each layer's `a` and enables
@@ -413,6 +465,20 @@ public:
           std::to_string(layers.back()->GetTerminalSize()) +
           ") passed to AddLayer() doesn't match the actual terminal layer's size (" +
           std::to_string(layers.back()->GetInputSize()) + ").");
+    }
+
+    if (useBidirectional)
+    {
+      if (device != DeviceType::DEVICE_CPU)
+        throw std::invalid_argument("FullPCNetworkT::Compile(): bidirectional PC is CPU only.");
+      if (useMuPCScaling || useResidualConnections || useEPC || GetTerminalLayer()->GetCrossEntropy())
+        throw std::invalid_argument("FullPCNetworkT::Compile(): bidirectional PC cannot combine with "
+                                    "muPC scaling, residual connections, ePC or cross-entropy.");
+      // Edge i predicts layer i's state: the input layer gets its own activation, deeper layers
+      // reuse the activation of the bottom-up edge that predicts them.
+      for (size_t i = 0; i < layers.size(); ++i)
+        layers[i]->SetBidirectional(true, bpcAlphaGen, bpcAlphaDisc,
+                                    i == 0 ? bpcInputActivation : layers[i - 1]->GetActivation());
     }
 
 #pragma omp parallel
@@ -518,14 +584,18 @@ public:
     InvalidateCapturedGraphs();
   }
 
-  void SetUseCrossEntropy(bool enabled) noexcept
+  void SetUseCrossEntropy(bool enabled)
   {
+    if (enabled && useBidirectional)
+      throw std::invalid_argument("FullPCNetworkT: cross-entropy cannot combine with bidirectional PC.");
     GetTerminalLayer()->SetCrossEntropy(enabled);
     InvalidateCapturedGraphs();
   }
 
-  void SetUseEPC(bool enabled) noexcept
+  void SetUseEPC(bool enabled)
   {
+    if (enabled && useBidirectional)
+      throw std::invalid_argument("FullPCNetworkT: ePC cannot combine with bidirectional PC.");
     useEPC = enabled;
     for (size_t i = 1; i + 1 < layers.size(); ++i)
       layers[i]->SetUseEPC(enabled);
@@ -557,6 +627,11 @@ private:
 
   bool useMuPCScaling = false;
   bool useResidualConnections = false;
+
+  bool useBidirectional = false;
+  AccumT bpcAlphaGen = AccumT(0.01);
+  AccumT bpcAlphaDisc = AccumT(1);
+  ActivationType bpcInputActivation = ActivationType::TANH;
 
   bool centerWeights = false;
   bool graphCaptured = false;
