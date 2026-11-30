@@ -43,6 +43,8 @@ protected:
   float fl;    ///< Feedback rate for Psi.
   float lmbda; ///< Weight decay (L2 regularization) coefficient for W (and Psi unless psiDecay is set).
   float psiDecay = -1.0f; ///< Psi's own decay; negative means legacy behavior (see SetPsiDecay()).
+  bool useCrossEntropy = false; ///< Softmax cross-entropy error on this layer, see SetCrossEntropy().
+  float* rowEnergies = nullptr; ///< Per-row energy scratch for the cross-entropy path (terminal layer only).
 
   bool isClamped = false;    ///< Whether ClampState() is currently active.
   bool muCacheValid = false; ///< Whether `cachedMu` holds a valid, up-to-date value.
@@ -319,6 +321,18 @@ public:
   void SetPsiDecay(float decay) noexcept
   {
     psiDecay = decay;
+  }
+  /// @brief Makes this layer's error softmax(layerBelow's mu) - z instead of z - mu. Meant for the
+  /// terminal layer only: that error is what trains the output weights and what Psi carries to
+  /// the hidden layers.
+  void SetCrossEntropy(bool enabled) noexcept
+  {
+    useCrossEntropy = enabled;
+  }
+  /// @brief Returns whether the softmax cross-entropy error is enabled, see SetCrossEntropy().
+  bool GetCrossEntropy() const noexcept
+  {
+    return useCrossEntropy;
   }
   /// @brief Returns the current feedback rate for Psi.
   float GetFeedbackRate() const noexcept

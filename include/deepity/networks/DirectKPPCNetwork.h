@@ -153,6 +153,12 @@ public:
       layer->SetPsiDecay(decay);
   }
 
+  /// @brief Uses softmax cross-entropy error on the terminal layer only. Off by default.
+  void SetUseCrossEntropy(bool enabled) noexcept
+  {
+    GetTerminalLayer()->SetCrossEntropy(enabled);
+  }
+
   /// @brief Returns the network's terminal (final) layer.
   DirectKPPCLayer* GetTerminalLayer() noexcept
   {

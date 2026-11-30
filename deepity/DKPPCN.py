@@ -157,6 +157,7 @@ class DKPPCN(dy.DirectKPPCNetwork):
         psi_optimizer: str = "SGD",
         center_weights: bool = False,
         psi_decay: Optional[float] = None,
+        use_cross_entropy: bool = False,
     ) -> "DKPPCN":
         """
         Configure and initialize the DKP network.
@@ -193,6 +194,12 @@ class DKPPCN(dy.DirectKPPCNetwork):
             with ADAMW, each step subtracts feedback_rate * psi_decay * Psi, so larger values
             (0.1 to 1) are needed. If None, Psi follows the optimizer's default: no decay with
             SGD, `lmbda` with ADAMW.
+
+        use_cross_entropy:
+            Use softmax cross-entropy error on the output layer: the error is softmax(output) - target
+            instead of output - target. That error trains the output weights and is what Psi carries
+            to the hidden layers. Use it for classification and next-token prediction. Can be toggled
+            later with set_use_cross_entropy().
         """
         self._learning_rate = learning_rate
         self._inference_rate = inference_rate
@@ -211,7 +218,8 @@ class DKPPCN(dy.DirectKPPCNetwork):
             self.randomize_weights()
         self.set_center_weights(center_weights)
         self.set_psi_decay(-1.0 if psi_decay is None else psi_decay)
-        self._flags = {"center_weights": center_weights, "psi_decay": psi_decay}
+        self._flags = {"center_weights": center_weights, "psi_decay": psi_decay, "use_cross_entropy": False}
+        self.set_use_cross_entropy(use_cross_entropy)
 
         return self
 
@@ -245,6 +253,12 @@ class DKPPCN(dy.DirectKPPCNetwork):
         super().set_psi_decay(decay)
 
         self._flags["psi_decay"] = None if decay < 0 else decay
+
+    def set_use_cross_entropy(self, enabled: bool) -> None:
+        """Use softmax cross-entropy error on the output layer (softmax(output) - target)."""
+        super().set_use_cross_entropy(enabled)
+
+        self._flags["use_cross_entropy"] = enabled
 
     def set_learning_rate(self, learning_rate: float) -> None:
         """Set the learning rate for the forward weights W."""

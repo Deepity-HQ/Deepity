@@ -986,6 +986,8 @@ void bind_networks(nb::module_& m)
            "Sets the learning rate for the feedback weights Psi, on every layer.")
       .def("set_psi_decay", &Deep::DirectKPPCNetwork::SetPsiDecay, nb::arg("decay"),
            "Sets Psi's own decay on every layer; negative keeps the legacy behavior.")
+      .def("set_use_cross_entropy", &Deep::DirectKPPCNetwork::SetUseCrossEntropy, nb::arg("enabled"),
+           "Uses softmax cross-entropy error on the terminal layer only. OFF by default.")
       .def(
           "train_step",
           [](Deep::DirectKPPCNetwork& self, FloatArray x, FloatArray y, int inference_steps)

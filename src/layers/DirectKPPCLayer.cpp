@@ -66,6 +66,11 @@ template <typename ArenaT> void DirectKPPCLayer::BindMemory(ArenaT& arena)
 
   ArenaZero<ArenaT>(backend.get(), z, own_state_size);
   ArenaZero<ArenaT>(backend.get(), e, own_state_size);
+  if (nextSize == 0)
+  {
+    rowEnergies = arena.AllocateFloats(batchSize);
+    ArenaZero<ArenaT>(backend.get(), rowEnergies, batchSize);
+  }
 
   if (nextSize > 0)
   {
@@ -155,6 +160,8 @@ size_t DirectKPPCLayer::GetRequiredFloats() const noexcept
   size_t direct_size = terminalSize * size;
 
   total += pad16(own_state_size) * 2;
+  if (nextSize == 0)
+    total += pad16(batchSize); // rowEnergies
 
   if (nextSize > 0)
   {
@@ -253,7 +260,15 @@ float DirectKPPCLayer::CalculateState(bool needEnergy) noexcept
   }
 
   float totalEnergy = 0.0f;
-  if (needEnergy)
+  if (useCrossEntropy)
+  {
+    if (needEnergy)
+      totalEnergy = backend->ComputeSoftmaxCrossEntropyErrorAndEnergy(
+          e, z, layerBelow->mu, batchSize, size, rowEnergies);
+    else
+      backend->ComputeSoftmaxCrossEntropyError(e, z, layerBelow->mu, batchSize, size);
+  }
+  else if (needEnergy)
     totalEnergy = backend->ComputeErrorAndEnergy(e, z, layerBelow->mu, N);
   else
     backend->ComputeError(e, z, layerBelow->mu, N);
