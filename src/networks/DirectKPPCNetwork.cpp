@@ -1,3 +1,4 @@
+#include <deepity/utils/RandomizeDistribution.h>
 #include <deepity/networks/DirectKPPCNetwork.h>
 #include <iostream>
 #include <pmmintrin.h>
@@ -31,6 +32,7 @@ void DirectKPPCNetwork::AddLayer(size_t size, size_t nextSize, size_t terminalSi
 
 void DirectKPPCNetwork::RandomizeWeights(std::mt19937& rng, const char* distribution)
 {
+  ValidateDistribution(distribution);
   for (auto& l : layers)
     l->RandomizeWeights(rng, distribution);
 }

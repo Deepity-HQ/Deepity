@@ -1,3 +1,4 @@
+#include <deepity/utils/RandomizeDistribution.h>
 #include <deepity/backend/Backend.h>
 #include <deepity/networks/SimpleConvPCNetwork.h>
 #include <iostream>
@@ -81,8 +82,9 @@ void SimpleConvPCNetwork::Compile()
 #endif
 }
 
-void SimpleConvPCNetwork::RandomizeWeights(std::mt19937& rng, const char* distribution) noexcept
+void SimpleConvPCNetwork::RandomizeWeights(std::mt19937& rng, const char* distribution)
 {
+  ValidateDistribution(distribution);
   for (auto& l : layers)
     l->RandomizeWeights(rng, distribution);
 }

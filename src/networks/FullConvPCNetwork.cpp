@@ -1,3 +1,4 @@
+#include <deepity/utils/RandomizeDistribution.h>
 #include <cmath>
 #include <deepity/networks/FullConvPCNetwork.h>
 #include <deepity/utils/ModelIO.h>
@@ -56,6 +57,7 @@ void FullConvPCNetwork::AddLayer(int inChannels, int outChannels, int inHeight, 
 
 void FullConvPCNetwork::RandomizeWeights(std::mt19937& rng, const char* distribution)
 {
+  ValidateDistribution(distribution);
   for (auto& l : layers)
     l->RandomizeWeights(rng, distribution);
 }

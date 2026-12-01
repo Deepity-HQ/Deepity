@@ -1,10 +1,11 @@
+#include <deepity/utils/RandomizeDistribution.h>
 #include <algorithm>
 #include <cmath>
 #include <deepity/networks/FullPCNetwork.h>
+#include <deepity/utils/DenormalGuard.h>
+#include <deepity/utils/Optimize.h>
 #include <iostream>
-#include <pmmintrin.h>
 #include <stdexcept>
-#include <xmmintrin.h>
 
 namespace Deep
 {
@@ -32,6 +33,7 @@ void FullPCNetwork::AddLayer(size_t size, size_t nextSize, size_t terminalSize, 
 
 void FullPCNetwork::RandomizeWeights(std::mt19937& rng, const char* distribution)
 {
+  ValidateDistribution(distribution);
   for (auto& l : layers)
     l->RandomizeWeights(rng, distribution);
 }
@@ -144,6 +146,8 @@ void FullPCNetwork::UpdateWeights() noexcept
 float FullPCNetwork::TrainStep(const std::vector<float>& x, const std::vector<float>& y,
                                int inferenceSteps)
 {
+  DenormalGuard denormals;
+  DynamicThread(batchSize);
   BeginBatch();
   Clamp(x);
   GetTerminalLayer()->ClampState(y);
@@ -153,6 +157,8 @@ float FullPCNetwork::TrainStep(const std::vector<float>& x, const std::vector<fl
 float FullPCNetwork::TrainStepDevice(const float* xDevice, size_t xN, const float* yDevice,
                                      size_t yN, int inferenceSteps)
 {
+  DenormalGuard denormals;
+  DynamicThread(batchSize);
   BeginBatch();
   ClampDevice(xDevice, xN);
   GetTerminalLayer()->ClampStateDevice(yDevice, yN);
@@ -244,6 +250,8 @@ float FullPCNetwork::TrainStepSettle(int inferenceSteps)
 
 std::vector<float> FullPCNetwork::Predict(const std::vector<float>& x, int inferenceSteps)
 {
+  DenormalGuard denormals;
+  DynamicThread(batchSize);
   BeginBatch();
   Clamp(x);
   return PredictSettle(inferenceSteps);
@@ -252,6 +260,8 @@ std::vector<float> FullPCNetwork::Predict(const std::vector<float>& x, int infer
 std::vector<float> FullPCNetwork::PredictDevice(const float* xDevice, size_t xN,
                                                 int inferenceSteps)
 {
+  DenormalGuard denormals;
+  DynamicThread(batchSize);
   BeginBatch();
   ClampDevice(xDevice, xN);
   return PredictSettle(inferenceSteps);
@@ -350,11 +360,24 @@ void FullPCNetwork::Compile()
         std::to_string(layers.back()->GetInputSize()) + ").");
   }
 
-#pragma omp parallel
+  // Checked before any memory is allocated, so a throw leaves the network uncompiled.
+  if (useResidualConnections)
   {
-    _MM_SET_FLUSH_ZERO_MODE(_MM_FLUSH_ZERO_ON);
-    _MM_SET_DENORMALS_ZERO_MODE(_MM_DENORMALS_ZERO_ON);
+    for (int l = 2; l <= (int)layers.size() - 2; ++l)
+    {
+      const FullPCLayer* layer = layers[l - 1].get();
+      if (layer->GetInputSize() != layer->GetOutputSize())
+      {
+        throw std::invalid_argument("FullPCNetwork::Compile(): residual connections require "
+                                    "matching width, layer index " +
+                                    std::to_string(l - 1) + " has input size " +
+                                    std::to_string(layer->GetInputSize()) + " but output size " +
+                                    std::to_string(layer->GetOutputSize()) + ".");
+      }
+    }
   }
+
+  FlushDenormalsOnWorkers();
   size_t total_floats_needed = 0;
   for (auto& layer : layers)
     total_floats_needed += layer->GetRequiredFloats();
@@ -430,16 +453,7 @@ void FullPCNetwork::Compile()
   {
     for (int l = 2; l <= H; ++l)
     {
-      FullPCLayer* layer = layers[l - 1].get();
-      if (layer->GetInputSize() != layer->GetOutputSize())
-      {
-        throw std::invalid_argument("FullPCNetwork::Compile(): residual connections require "
-                                    "matching width, layer index " +
-                                    std::to_string(l - 1) + " has input size " +
-                                    std::to_string(layer->GetInputSize()) + " but output size " +
-                                    std::to_string(layer->GetOutputSize()) + ".");
-      }
-      layer->SetResidual(true);
+      layers[l - 1]->SetResidual(true);
     }
   }
 }

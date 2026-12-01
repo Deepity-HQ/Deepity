@@ -57,7 +57,7 @@ public:
   /// @brief Initializes every layer's weights randomly.
   /// @param distribution Forwarded to every layer's RandomizeWeights();
   /// see SimpleConvPCLayer::RandomizeWeights()'s own doc comment.
-  void RandomizeWeights(std::mt19937& rng, const char* distribution = "normal") noexcept;
+  void RandomizeWeights(std::mt19937& rng, const char* distribution = "normal");
   /// @brief Resets the beliefs (z) on every layer.
   void ResetState() noexcept;
 

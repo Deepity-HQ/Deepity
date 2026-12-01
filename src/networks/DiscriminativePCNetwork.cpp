@@ -1,3 +1,4 @@
+#include <deepity/utils/RandomizeDistribution.h>
 #include <deepity/backend/Backend.h>
 #include <deepity/networks/DiscriminativePCNetwork.h>
 #include <deepity/utils/ModelIO.h>
@@ -65,6 +66,7 @@ void DiscriminativePCNetwork::AddLayer(int size, int nextSize, float lr, float i
 
 void DiscriminativePCNetwork::RandomizeWeights(std::mt19937& rng, const char* distribution)
 {
+  ValidateDistribution(distribution);
   for (auto& l : layers)
     l->RandomizeWeights(rng, distribution);
 }

@@ -71,6 +71,8 @@ earlier history.
 
 ### Changed
 
+- Weight distribution strings (`dist=` on `configure()` and `randomize_weights()`, `distribution` on the C++ networks) are now validated. Only `"normal"`, `"normal(mean,std)"` and `"uniform(min,max)"` are accepted; anything else, including a bare `"uniform"` or a typo, raises `ValueError` (`std::invalid_argument` in C++). It used to fall back silently to the default normal initialization.
+
 - `FullPCN.predict()` (and `FullPCNetwork` / `FullPCNetworkT::Predict()`) now skips its settling loop unless bPC is on. The forward projection leaves every error at exactly zero, so the loop never changed the output (checked bit for bit across plain, momentum, ePC, cross-entropy, residual and muPC); `inference_steps` now has no effect in those modes and prediction costs one forward pass. `DKPPCN.predict()` and `GaussSeidelPCN.predict()` do the same. With `use_cross_entropy`, `DKPPCN.predict()` now returns the logits; it used to drift toward probabilities as `inference_steps` grew. Every `predict_with_projection()` and the templated and convolutional networks that project forward in `Predict` do the same. Plain `predict()` on `SimplePCN`, `SequentialPCN`, `ConvolutionalPCN` and `SimpleConvolutionalPCN` is unchanged: it starts from zero, so the settling loop computes the answer.
 
 - `deepity.load` and `deepity.resume` skip the initial weight randomization that the load overwrites, about halving the load time of a large model. A file without the training-only tensors still randomizes them.

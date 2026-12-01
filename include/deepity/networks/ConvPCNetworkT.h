@@ -1,4 +1,5 @@
 #pragma once
+#include <deepity/utils/RandomizeDistribution.h>
 #include <deepity/backend/BackendT.h>
 #include <deepity/layers/ConvPCLayerT.h>
 #include <deepity/utils/DeviceMemoryArena.h>
@@ -86,8 +87,9 @@ public:
 #endif
   }
 
-  void RandomizeWeights(std::mt19937& rng, const char* distribution = "normal") noexcept
+  void RandomizeWeights(std::mt19937& rng, const char* distribution = "normal")
   {
+    ValidateDistribution(distribution);
     for (auto& l : layers)
       l->RandomizeWeights(rng, distribution);
   }

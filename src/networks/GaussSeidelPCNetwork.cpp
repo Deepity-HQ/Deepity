@@ -1,3 +1,4 @@
+#include <deepity/utils/RandomizeDistribution.h>
 #include <deepity/backend/Backend.h>
 #include <deepity/networks/GaussSeidelPCNetwork.h>
 #include <iostream>
@@ -33,6 +34,7 @@ void GaussSeidelPCNetwork::AddLayer(int size, int nextSize, float lr, float ir, 
 
 void GaussSeidelPCNetwork::RandomizeWeights(std::mt19937& rng, const char* distribution)
 {
+  ValidateDistribution(distribution);
   for (auto& l : layers)
     l->RandomizeWeights(rng, distribution);
 }

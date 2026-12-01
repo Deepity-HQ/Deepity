@@ -287,6 +287,17 @@ void TestGuards()
   threw = false;
   try { plain->Generate(std::vector<float>(4, 0.0f), 1); } catch (const std::logic_error&) { threw = true; }
   Check(threw, "generate() on a plain network is rejected");
+
+  // Layer 1 is 5 wide in and 3 out, so residual connections cannot apply to it.
+  auto narrow = std::make_unique<NetF>(2);
+  narrow->AddLayer(4, 5, 3, 1e-3f, 0.1f, 0.0f, 0.0f, kTanh, kDTanh);
+  narrow->AddLayer(5, 3, 3, 1e-3f, 0.1f, 0.0f, 0.0f, kTanh, kDTanh);
+  narrow->AddLayer(3, 3, 3, 1e-3f, 0.1f, 0.0f, 0.0f, kTanh, kDTanh);
+  narrow->AddLayer(3, 0, 3, 1e-3f, 0.1f, 0.0f, 0.0f, kLin, kDLin);
+  narrow->SetUseResidualConnections(true);
+  threw = false;
+  try { narrow->Compile(); } catch (const std::invalid_argument&) { threw = true; }
+  Check(threw, "residual width mismatch is rejected");
 }
 } // namespace
 

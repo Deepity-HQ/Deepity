@@ -1,3 +1,4 @@
+#include <deepity/utils/RandomizeDistribution.h>
 #include <deepity/backend/CPUBackend.h>
 #include <deepity/networks/SimplePCNetwork.h>
 #include <iostream>
@@ -44,6 +45,7 @@ void SimplePCNetwork::AddLayer(int size, int nextSize, float lr, float ir, float
 
 void SimplePCNetwork::RandomizeWeights(std::mt19937& rng, const char* distribution)
 {
+  ValidateDistribution(distribution);
   for (auto& l : layers)
     l->RandomizeWeights(rng, distribution);
 }

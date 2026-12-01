@@ -1,18 +1,19 @@
 #pragma once
+#include <deepity/utils/RandomizeDistribution.h>
 #include <algorithm>
 #include <cmath>
 #include <deepity/backend/BackendT.h>
 #include <deepity/layers/FullPCLayerT.h>
+#include <deepity/utils/DenormalGuard.h>
 #include <deepity/utils/DeviceMemoryArena.h>
 #include <deepity/utils/MemoryArena.h>
+#include <deepity/utils/Optimize.h>
 #include <iostream>
 #include <memory>
-#include <pmmintrin.h>
 #include <random>
 #include <stdexcept>
 #include <string>
 #include <vector>
-#include <xmmintrin.h>
 
 /**
  * @file FullPCNetworkT.h
@@ -98,6 +99,7 @@ public:
   /// @brief Randomizes the weights (W and Psi) of each layer.
   void RandomizeWeights(std::mt19937& rng, const char* distribution = "normal")
   {
+    ValidateDistribution(distribution);
     for (auto& l : layers)
       l->RandomizeWeights(rng, distribution);
   }
@@ -277,6 +279,8 @@ public:
   /// @return The final settling step's total energy, before weight updates.
   AccumT TrainStep(const std::vector<T>& x, const std::vector<T>& y, int inferenceSteps = 1)
   {
+    DenormalGuard denormals;
+    DynamicThread(batchSize);
     BeginBatch();
     Clamp(x);
     GetTerminalLayer()->ClampState(y);
@@ -365,6 +369,8 @@ public:
   /// skipped, except with bPC, whose generative term leaves nonzero errors.
   std::vector<T> Predict(const std::vector<T>& x, int inferenceSteps)
   {
+    DenormalGuard denormals;
+    DynamicThread(batchSize);
     BeginBatch();
     Clamp(x);
     if (!useBidirectional)
@@ -439,6 +445,8 @@ public:
   /// @throws std::logic_error if bPC is off.
   std::vector<T> Generate(const std::vector<T>& y, int inferenceSteps)
   {
+    DenormalGuard denormals;
+    DynamicThread(batchSize);
     if (!useBidirectional)
       throw std::logic_error("FullPCNetworkT::Generate(): needs SetUseBidirectional(true) before Compile().");
 
@@ -480,6 +488,23 @@ public:
           std::to_string(layers.back()->GetInputSize()) + ").");
     }
 
+    // Checked before any memory is allocated, so a throw leaves the network uncompiled.
+    if (useResidualConnections)
+    {
+      for (int l = 2; l <= (int)layers.size() - 2; ++l)
+      {
+        const FullPCLayerT<T, AccumT>* layer = layers[l - 1].get();
+        if (layer->GetInputSize() != layer->GetOutputSize())
+        {
+          throw std::invalid_argument(
+              "FullPCNetworkT::Compile(): residual connections require "
+              "matching width, layer index " +
+              std::to_string(l - 1) + " has input size " + std::to_string(layer->GetInputSize()) +
+              " but output size " + std::to_string(layer->GetOutputSize()) + ".");
+        }
+      }
+    }
+
     if (useBidirectional)
     {
       if (device != DeviceType::DEVICE_CPU)
@@ -494,11 +519,7 @@ public:
                                     i == 0 ? bpcInputActivation : layers[i - 1]->GetActivation());
     }
 
-#pragma omp parallel
-    {
-      _MM_SET_FLUSH_ZERO_MODE(_MM_FLUSH_ZERO_ON);
-      _MM_SET_DENORMALS_ZERO_MODE(_MM_DENORMALS_ZERO_ON);
-    }
+    FlushDenormalsOnWorkers();
     size_t total_elements_needed = 0;
     for (auto& layer : layers)
       total_elements_needed += layer->GetRequiredElements();
@@ -570,16 +591,7 @@ public:
     {
       for (int l = 2; l <= H; ++l)
       {
-        FullPCLayerT<T, AccumT>* layer = layers[l - 1].get();
-        if (layer->GetInputSize() != layer->GetOutputSize())
-        {
-          throw std::invalid_argument(
-              "FullPCNetworkT::Compile(): residual connections require "
-              "matching width, layer index " +
-              std::to_string(l - 1) + " has input size " + std::to_string(layer->GetInputSize()) +
-              " but output size " + std::to_string(layer->GetOutputSize()) + ".");
-        }
-        layer->SetResidual(true);
+        layers[l - 1]->SetResidual(true);
       }
     }
   }
