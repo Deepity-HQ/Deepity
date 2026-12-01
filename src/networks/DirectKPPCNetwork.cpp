@@ -606,6 +606,9 @@ std::vector<float> DirectKPPCNetwork::Predict(const std::vector<float>& x, int i
 {
   ResetState();
   Clamp(x);
+  // ProjectForward() leaves every error at exactly zero, so settling changes nothing. With
+  // cross-entropy it also stops the terminal drifting from logits toward probabilities.
+  inferenceSteps = 0;
 
   // Pure forward/settling work, reading only the buffers Clamp() just
   // filled -- no DirectFeedbackUpdate(), no UpdateWeights(), no

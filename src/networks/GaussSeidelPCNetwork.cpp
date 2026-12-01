@@ -251,6 +251,9 @@ std::vector<float> GaussSeidelPCNetwork::Predict(const std::vector<float>& x, in
 {
   ResetState();
   Clamp(x);
+  // ProjectForward() leaves every error at exactly zero, so settling changes nothing and a plain
+  // forward pass gives the same bits. Zeroing the count also keeps the graph cache key stable.
+  inferenceSteps = 0;
 
   auto settleAndProject = [&]()
   {

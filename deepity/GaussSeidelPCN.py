@@ -286,7 +286,8 @@ class GaussSeidelPCN(ModelFileMixin, dy.GaussSeidelPCNetwork):
         X: InputArray,
         steps: int,
     ) -> npt.NDArray[np.float32]:
-        """Settle the network and return the terminal-layer beliefs."""
+        """Return the terminal-layer beliefs. This is one forward pass and `steps` has no effect,
+        because the forward projection leaves every error at zero."""
 
         self._require_configured()
 
