@@ -219,6 +219,8 @@ float FullPCLayer::CalculateState(bool needEnergy) noexcept
     return 0.0f;
   }
 
+  // The energy is 1/2 |e|^2, or a log-loss when useCrossEntropy is on: not comparable across
+  // the two modes.
   float totalEnergy = 0.0f;
   if (useCrossEntropy)
   {
@@ -240,7 +242,7 @@ float FullPCLayer::CalculateState(bool needEnergy) noexcept
   if (nextSize > 0)
     ComputeMuOnly();
 
-  return needEnergy ? totalEnergy : 0.0f;
+  return totalEnergy;
 }
 
 void FullPCLayer::ComputeMuOnly() noexcept

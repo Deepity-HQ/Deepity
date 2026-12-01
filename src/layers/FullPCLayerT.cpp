@@ -306,6 +306,8 @@ AccumT FullPCLayerT<T, AccumT>::CalculateState(bool needEnergy) noexcept
     return useBidirectional ? ComputeDownError(needEnergy) : AccumT(0);
   }
 
+  // The energy is 1/2 |e|^2, or a log-loss when useCrossEntropy is on: not comparable across
+  // the two modes.
   AccumT totalEnergy(0);
   if (useCrossEntropy)
   {
@@ -333,7 +335,7 @@ AccumT FullPCLayerT<T, AccumT>::CalculateState(bool needEnergy) noexcept
     totalEnergy = totalEnergy * alphaDisc + ComputeDownError(needEnergy);
   }
 
-  return needEnergy ? totalEnergy : AccumT(0);
+  return totalEnergy;
 }
 
 template <typename T, typename AccumT>
