@@ -297,12 +297,7 @@ void BindFullPCNetworkT(nb::module_& m, const char* className)
           "set_optimizer",
           [](NetT& self, const std::string& opt)
           {
-            if (opt == "ADAM")
-              self.SetOptimizer(Deep::OptimizerType::ADAM);
-            else if (opt == "ADAMW")
-              self.SetOptimizer(Deep::OptimizerType::ADAMW);
-            else
-              self.SetOptimizer(Deep::OptimizerType::SGD);
+            self.SetOptimizer(ParseOptimizer(opt));
           },
           nb::arg("optimizer"),
           "Sets the optimizer used for the forward weights W: \"SGD\", \"ADAM\", or \"ADAMW\".")
@@ -310,12 +305,7 @@ void BindFullPCNetworkT(nb::module_& m, const char* className)
           "set_psi_optimizer",
           [](NetT& self, const std::string& opt)
           {
-            if (opt == "ADAM")
-              self.SetPsiOptimizer(Deep::OptimizerType::ADAM);
-            else if (opt == "ADAMW")
-              self.SetPsiOptimizer(Deep::OptimizerType::ADAMW);
-            else
-              self.SetPsiOptimizer(Deep::OptimizerType::SGD);
+            self.SetPsiOptimizer(ParseOptimizer(opt));
           },
           nb::arg("optimizer"),
           "Sets the optimizer used for the feedback weights Psi: \"SGD\", \"ADAM\", or \"ADAMW\".")
@@ -329,6 +319,8 @@ void BindFullPCNetworkT(nb::module_& m, const char* className)
           {
             std::vector<T> xvec(x.data(), x.data() + x.size());
             std::vector<T> yvec(y.data(), y.data() + y.size());
+            RequireLayerSize("x", xvec.size(), *self.GetLayers().front());
+            RequireLayerSize("y", yvec.size(), *self.GetTerminalLayer());
             return self.TrainStep(xvec, yvec, inference_steps);
           },
           nb::arg("x"), nb::arg("y"), nb::arg("inference_steps") = 1,
@@ -341,6 +333,7 @@ void BindFullPCNetworkT(nb::module_& m, const char* className)
           [](NetT& self, TArray<AccumT> x, int inference_steps) -> nb::object
           {
             std::vector<T> xvec(x.data(), x.data() + x.size());
+            RequireLayerSize("x", xvec.size(), *self.GetLayers().front());
             std::vector<T> result = self.Predict(xvec, inference_steps);
             LayerT* terminal = self.GetTerminalLayer();
             auto shape = {(size_t)terminal->GetBatchSize(), (size_t)terminal->GetInputSize()};
@@ -358,6 +351,7 @@ void BindFullPCNetworkT(nb::module_& m, const char* className)
           [](NetT& self, TArray<AccumT> y, int inference_steps) -> nb::object
           {
             std::vector<T> yvec(y.data(), y.data() + y.size());
+            RequireLayerSize("y", yvec.size(), *self.GetTerminalLayer());
             std::vector<T> result = self.Generate(yvec, inference_steps);
             LayerT* input = self.GetLayers().front().get();
             auto shape = {(size_t)input->GetBatchSize(), (size_t)input->GetInputSize()};
@@ -530,12 +524,7 @@ void bind_networks(nb::module_& m)
           "set_optimizer",
           [](Deep::DiscriminativePCNetwork& self, const std::string& opt)
           {
-            if (opt == "ADAM")
-              self.SetOptimizer(Deep::OptimizerType::ADAM);
-            else if (opt == "ADAMW")
-              self.SetOptimizer(Deep::OptimizerType::ADAMW);
-            else
-              self.SetOptimizer(Deep::OptimizerType::SGD);
+            self.SetOptimizer(ParseOptimizer(opt));
           },
           nb::arg("optimizer"),
           "Sets the optimizer used for weight updates: \"SGD\", \"ADAM\", or \"ADAMW\".")
@@ -629,12 +618,7 @@ void bind_networks(nb::module_& m)
           "set_optimizer",
           [](Deep::SimplePCNetwork& self, const std::string& opt)
           {
-            if (opt == "ADAM")
-              self.SetOptimizer(Deep::OptimizerType::ADAM);
-            else if (opt == "ADAMW")
-              self.SetOptimizer(Deep::OptimizerType::ADAMW);
-            else
-              self.SetOptimizer(Deep::OptimizerType::SGD);
+            self.SetOptimizer(ParseOptimizer(opt));
           },
           nb::arg("optimizer"),
           "Sets the optimizer: ADAM, ADAMW, or SGD.")
@@ -756,12 +740,7 @@ void bind_networks(nb::module_& m)
           "set_optimizer",
           [](Deep::GaussSeidelPCNetwork& self, const std::string& opt)
           {
-            if (opt == "ADAM")
-              self.SetOptimizer(Deep::OptimizerType::ADAM);
-            else if (opt == "ADAMW")
-              self.SetOptimizer(Deep::OptimizerType::ADAMW);
-            else
-              self.SetOptimizer(Deep::OptimizerType::SGD);
+            self.SetOptimizer(ParseOptimizer(opt));
           },
           nb::arg("optimizer"),
           "Sets the optimizer used for weight updates: \"SGD\", \"ADAM\", or \"ADAMW\".")
@@ -958,12 +937,7 @@ void bind_networks(nb::module_& m)
           "set_optimizer",
           [](Deep::DirectKPPCNetwork& self, const std::string& opt)
           {
-            if (opt == "ADAM")
-              self.SetOptimizer(Deep::OptimizerType::ADAM);
-            else if (opt == "ADAMW")
-              self.SetOptimizer(Deep::OptimizerType::ADAMW);
-            else
-              self.SetOptimizer(Deep::OptimizerType::SGD);
+            self.SetOptimizer(ParseOptimizer(opt));
           },
           nb::arg("optimizer"),
           "Sets the optimizer used for the forward weights W: \"SGD\", \"ADAM\", or \"ADAMW\".")
@@ -971,12 +945,7 @@ void bind_networks(nb::module_& m)
           "set_psi_optimizer",
           [](Deep::DirectKPPCNetwork& self, const std::string& opt)
           {
-            if (opt == "ADAM")
-              self.SetPsiOptimizer(Deep::OptimizerType::ADAM);
-            else if (opt == "ADAMW")
-              self.SetPsiOptimizer(Deep::OptimizerType::ADAMW);
-            else
-              self.SetPsiOptimizer(Deep::OptimizerType::SGD);
+            self.SetPsiOptimizer(ParseOptimizer(opt));
           },
           nb::arg("optimizer"),
           "Sets the optimizer used for the feedback weights Psi: \"SGD\", \"ADAM\", or \"ADAMW\".")
@@ -994,6 +963,8 @@ void bind_networks(nb::module_& m)
           {
             std::vector<float> xvec(x.data(), x.data() + x.size());
             std::vector<float> yvec(y.data(), y.data() + y.size());
+            RequireLayerSize("x", xvec.size(), *self.GetLayers().front());
+            RequireLayerSize("y", yvec.size(), *self.GetTerminalLayer());
             return self.TrainStep(xvec, yvec, inference_steps);
           },
           nb::arg("x"),
@@ -1008,6 +979,7 @@ void bind_networks(nb::module_& m)
           [](Deep::DirectKPPCNetwork& self, FloatArray x, int inference_steps)
           {
             std::vector<float> xvec(x.data(), x.data() + x.size());
+            RequireLayerSize("x", xvec.size(), *self.GetLayers().front());
             std::vector<float> result = self.Predict(xvec, inference_steps);
             Deep::DirectKPPCLayer* terminal = self.GetTerminalLayer();
             return CopyToNewArray(
@@ -1232,12 +1204,7 @@ void bind_networks(nb::module_& m)
           "set_optimizer",
           [](Deep::FullPCNetwork& self, const std::string& opt)
           {
-            if (opt == "ADAM")
-              self.SetOptimizer(Deep::OptimizerType::ADAM);
-            else if (opt == "ADAMW")
-              self.SetOptimizer(Deep::OptimizerType::ADAMW);
-            else
-              self.SetOptimizer(Deep::OptimizerType::SGD);
+            self.SetOptimizer(ParseOptimizer(opt));
           },
           nb::arg("optimizer"),
           "Sets the optimizer used for the forward weights W: \"SGD\", \"ADAM\", or \"ADAMW\".")
@@ -1245,12 +1212,7 @@ void bind_networks(nb::module_& m)
           "set_psi_optimizer",
           [](Deep::FullPCNetwork& self, const std::string& opt)
           {
-            if (opt == "ADAM")
-              self.SetPsiOptimizer(Deep::OptimizerType::ADAM);
-            else if (opt == "ADAMW")
-              self.SetPsiOptimizer(Deep::OptimizerType::ADAMW);
-            else
-              self.SetPsiOptimizer(Deep::OptimizerType::SGD);
+            self.SetPsiOptimizer(ParseOptimizer(opt));
           },
           nb::arg("optimizer"),
           "Sets the optimizer used for the feedback weights Psi: \"SGD\", \"ADAM\", or \"ADAMW\".")
@@ -1264,6 +1226,8 @@ void bind_networks(nb::module_& m)
           {
             std::vector<float> xvec(x.data(), x.data() + x.size());
             std::vector<float> yvec(y.data(), y.data() + y.size());
+            RequireLayerSize("x", xvec.size(), *self.GetLayers().front());
+            RequireLayerSize("y", yvec.size(), *self.GetTerminalLayer());
             return self.TrainStep(xvec, yvec, inference_steps);
           },
           nb::arg("x"),
@@ -1278,6 +1242,7 @@ void bind_networks(nb::module_& m)
           [](Deep::FullPCNetwork& self, FloatArray x, int inference_steps)
           {
             std::vector<float> xvec(x.data(), x.data() + x.size());
+            RequireLayerSize("x", xvec.size(), *self.GetLayers().front());
             std::vector<float> result = self.Predict(xvec, inference_steps);
             Deep::FullPCLayer* terminal = self.GetTerminalLayer();
             return CopyToNewArray(
@@ -1559,12 +1524,7 @@ void bind_networks(nb::module_& m)
           "set_optimizer",
           [](Deep::FullConvPCNetwork& self, const std::string& opt)
           {
-            if (opt == "ADAM")
-              self.SetOptimizer(Deep::OptimizerType::ADAM);
-            else if (opt == "ADAMW")
-              self.SetOptimizer(Deep::OptimizerType::ADAMW);
-            else
-              self.SetOptimizer(Deep::OptimizerType::SGD);
+            self.SetOptimizer(ParseOptimizer(opt));
           },
           nb::arg("optimizer"),
           "Sets the optimizer used for the forward weights W: \"SGD\", \"ADAM\", or \"ADAMW\".")
@@ -1572,12 +1532,7 @@ void bind_networks(nb::module_& m)
           "set_psi_optimizer",
           [](Deep::FullConvPCNetwork& self, const std::string& opt)
           {
-            if (opt == "ADAM")
-              self.SetPsiOptimizer(Deep::OptimizerType::ADAM);
-            else if (opt == "ADAMW")
-              self.SetPsiOptimizer(Deep::OptimizerType::ADAMW);
-            else
-              self.SetPsiOptimizer(Deep::OptimizerType::SGD);
+            self.SetPsiOptimizer(ParseOptimizer(opt));
           },
           nb::arg("optimizer"),
           "Sets the optimizer used for the feedback weights Psi: \"SGD\", \"ADAM\", or \"ADAMW\".")
@@ -1947,12 +1902,7 @@ void bind_networks(nb::module_& m)
           "set_optimizer",
           [](Deep::SimpleConvPCNetwork& self, const std::string& opt)
           {
-            if (opt == "ADAM")
-              self.SetOptimizer(Deep::OptimizerType::ADAM);
-            else if (opt == "ADAMW")
-              self.SetOptimizer(Deep::OptimizerType::ADAMW);
-            else
-              self.SetOptimizer(Deep::OptimizerType::SGD);
+            self.SetOptimizer(ParseOptimizer(opt));
           },
           nb::arg("optimizer"),
           "Sets the optimizer: ADAM, ADAMW, or SGD. Call BEFORE compile().")

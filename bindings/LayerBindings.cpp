@@ -329,12 +329,7 @@ void BindFullPCLayerT(nb::module_& m, const char* className)
           "set_optimizer",
           [](LayerT& self, const std::string& opt)
           {
-            if (opt == "ADAM")
-              self.SetOptimizer(Deep::OptimizerType::ADAM);
-            else if (opt == "ADAMW")
-              self.SetOptimizer(Deep::OptimizerType::ADAMW);
-            else
-              self.SetOptimizer(Deep::OptimizerType::SGD);
+            self.SetOptimizer(ParseOptimizer(opt));
           },
           nb::arg("optimizer"),
           "Sets the optimizer used for the forward weights W: \"SGD\", \"ADAM\", or \"ADAMW\".")
@@ -342,12 +337,7 @@ void BindFullPCLayerT(nb::module_& m, const char* className)
           "set_psi_optimizer",
           [](LayerT& self, const std::string& opt)
           {
-            if (opt == "ADAM")
-              self.SetPsiOptimizer(Deep::OptimizerType::ADAM);
-            else if (opt == "ADAMW")
-              self.SetPsiOptimizer(Deep::OptimizerType::ADAMW);
-            else
-              self.SetPsiOptimizer(Deep::OptimizerType::SGD);
+            self.SetPsiOptimizer(ParseOptimizer(opt));
           },
           nb::arg("optimizer"),
           "Sets the optimizer used for the feedback weights Psi: \"SGD\", \"ADAM\", or \"ADAMW\".")
@@ -698,12 +688,7 @@ void bind_layers(nb::module_& m)
           "set_psi_optimizer",
           [](Deep::DirectKPPCLayer& self, const std::string& opt)
           {
-            if (opt == "ADAM")
-              self.SetPsiOptimizer(Deep::OptimizerType::ADAM);
-            else if (opt == "ADAMW")
-              self.SetPsiOptimizer(Deep::OptimizerType::ADAMW);
-            else
-              self.SetPsiOptimizer(Deep::OptimizerType::SGD);
+            self.SetPsiOptimizer(ParseOptimizer(opt));
           },
           nb::arg("optimizer"),
           "Sets the optimizer used for the feedback weights Psi: \"SGD\", \"ADAM\", or \"ADAMW\".")
@@ -711,12 +696,7 @@ void bind_layers(nb::module_& m)
           "set_optimizer",
           [](Deep::DirectKPPCLayer& self, const std::string& opt)
           {
-            if (opt == "ADAM")
-              self.SetOptimizer(Deep::OptimizerType::ADAM);
-            else if (opt == "ADAMW")
-              self.SetOptimizer(Deep::OptimizerType::ADAMW);
-            else
-              self.SetOptimizer(Deep::OptimizerType::SGD);
+            self.SetOptimizer(ParseOptimizer(opt));
           },
           nb::arg("optimizer"),
           "Sets the optimizer used for the forward weights W: \"SGD\", \"ADAM\", or \"ADAMW\".")
@@ -805,12 +785,7 @@ void bind_layers(nb::module_& m)
           "set_psi_optimizer",
           [](Deep::FullPCLayer& self, const std::string& opt)
           {
-            if (opt == "ADAM")
-              self.SetPsiOptimizer(Deep::OptimizerType::ADAM);
-            else if (opt == "ADAMW")
-              self.SetPsiOptimizer(Deep::OptimizerType::ADAMW);
-            else
-              self.SetPsiOptimizer(Deep::OptimizerType::SGD);
+            self.SetPsiOptimizer(ParseOptimizer(opt));
           },
           nb::arg("optimizer"),
           "Sets the optimizer used for the feedback weights Psi: \"SGD\", \"ADAM\", or \"ADAMW\".")
@@ -818,12 +793,7 @@ void bind_layers(nb::module_& m)
           "set_optimizer",
           [](Deep::FullPCLayer& self, const std::string& opt)
           {
-            if (opt == "ADAM")
-              self.SetOptimizer(Deep::OptimizerType::ADAM);
-            else if (opt == "ADAMW")
-              self.SetOptimizer(Deep::OptimizerType::ADAMW);
-            else
-              self.SetOptimizer(Deep::OptimizerType::SGD);
+            self.SetOptimizer(ParseOptimizer(opt));
           },
           nb::arg("optimizer"),
           "Sets the optimizer used for the forward weights W: \"SGD\", \"ADAM\", or \"ADAMW\".")
@@ -1369,12 +1339,7 @@ void bind_layers(nb::module_& m)
           "set_optimizer",
           [](Deep::SimpleConvPCLayer& self, const std::string& opt)
           {
-            if (opt == "ADAM")
-              self.SetOptimizer(Deep::OptimizerType::ADAM);
-            else if (opt == "ADAMW")
-              self.SetOptimizer(Deep::OptimizerType::ADAMW);
-            else
-              self.SetOptimizer(Deep::OptimizerType::SGD);
+            self.SetOptimizer(ParseOptimizer(opt));
           },
           nb::arg("optimizer"),
           "Sets the optimizer used for weight updates: \"SGD\", \"ADAM\", or \"ADAMW\".")
