@@ -385,6 +385,8 @@ std::vector<float> ConvPCNetwork::PredictWithProjection(const std::vector<float>
 {
   ResetState();
   Clamp(x);
+  // ProjectForward() leaves every error at exactly zero, so settling changes nothing.
+  inferenceSteps = 0;
 
   auto settleAndProject = [&]()
   {

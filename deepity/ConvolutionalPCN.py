@@ -274,8 +274,8 @@ class ConvolutionalPCN(ModelFileMixin, dy.ConvPCNetwork):
         X: InputArray,
         steps: int,
     ) -> npt.NDArray[np.float32]:
-        """Same as predict(), but initializes every layer's beliefs
-        via a forward projection pass first."""
+        """Same as predict(), but initializes every layer's beliefs via a forward projection
+        pass first. That pass is the whole answer, so `steps` has no effect."""
         self._require_configured()
 
         return np.asarray(

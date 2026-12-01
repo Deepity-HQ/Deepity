@@ -222,6 +222,8 @@ public:
   {
     ResetState();
     Clamp(x);
+    // ProjectForward() leaves every error at exactly zero, so settling changes nothing.
+    inferenceSteps = 0;
 
     // Seed the hidden states with the forward pass. Without this,
     // inference starts from z=0 and fails to reach the target.

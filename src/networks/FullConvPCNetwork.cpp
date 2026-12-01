@@ -376,6 +376,8 @@ std::vector<float> FullConvPCNetwork::Predict(const std::vector<float>& x, int i
 {
   ResetState();
   Clamp(x);
+  // ProjectForward() leaves every error at exactly zero, so settling changes nothing.
+  inferenceSteps = 0;
 
   FullConvPCLayer* terminal = GetTerminalLayer();
 
@@ -389,7 +391,7 @@ std::vector<float> FullConvPCNetwork::Predict(const std::vector<float>& x, int i
       else
         Step();
     }
-    if (terminal->GetCrossEntropy())
+    if (inferenceSteps > 0 && terminal->GetCrossEntropy())
     {
       FullConvPCLayer* below = layers[layers.size() - 2].get();
       below->ComputeMuOnly();

@@ -231,8 +231,8 @@ class SimpleConvolutionalPCN(ModelFileMixin, dy.SimpleConvPCNetwork):
         X: InputArray,
         steps: int,
     ) -> npt.NDArray[np.float32]:
-        """Same as predict(), but initializes every layer's beliefs
-        via a forward projection pass first."""
+        """Same as predict(), but initializes every layer's beliefs via a forward projection
+        pass first. That pass is the whole answer, so `steps` has no effect."""
         self._require_configured()
         return super().predict_with_projection(
             to_numpy(X, np.float32).flatten(),

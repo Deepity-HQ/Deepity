@@ -311,6 +311,8 @@ public:
   {
     ResetState();
     Clamp(x);
+    // ProjectForward() leaves every error at exactly zero, so settling changes nothing.
+    inferenceSteps = 0;
 
     FullConvPCLayerT<T, AccumT>* terminal = GetTerminalLayer();
 
@@ -322,7 +324,7 @@ public:
       else
         Step();
     }
-    if (terminal->GetCrossEntropy())
+    if (inferenceSteps > 0 && terminal->GetCrossEntropy())
     {
       FullConvPCLayerT<T, AccumT>* below = layers[layers.size() - 2].get();
       below->ComputeMuOnly();
