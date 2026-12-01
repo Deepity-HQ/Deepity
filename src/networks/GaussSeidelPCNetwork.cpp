@@ -86,7 +86,7 @@ void GaussSeidelPCNetwork::UpdateWeights() noexcept
       layers[i]->CenterWeights();
 }
 
-void GaussSeidelPCNetwork::ProjectForward() noexcept
+void GaussSeidelPCNetwork::ProjectForward()
 {
   for (size_t i = 0; i + 1 < layers.size(); ++i)
   {

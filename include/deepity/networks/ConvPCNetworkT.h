@@ -194,7 +194,7 @@ public:
     return result;
   }
 
-  void ProjectForward() noexcept
+  void ProjectForward()
   {
     for (size_t i = 0; i + 1 < layers.size(); ++i)
     {

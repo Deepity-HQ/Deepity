@@ -118,7 +118,7 @@ public:
   /// @brief Seeds hidden layers from a genuine forward pass through
   /// current weights, instead of zero-init. Call after Clamp(),
   /// before the settling loop.
-  void ProjectForward() noexcept;
+  void ProjectForward();
   /// @brief Full train step with forward-projection init: clamp
   /// input, project forward, clamp target, settle, update weights,
   /// return the final energy.

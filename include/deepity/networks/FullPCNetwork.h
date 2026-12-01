@@ -93,7 +93,7 @@ public:
   /// @brief Seeds hidden layers from a genuine forward pass through
   /// current weights, instead of zero-init. Call after Clamp(), before
   /// the settling loop.
-  void ProjectForward() noexcept;
+  void ProjectForward();
   /// @brief Computes the terminal layer's error/energy against its
   /// clamped target. Call AFTER clamping the target onto the terminal
   /// layer, and BEFORE DirectFeedbackUpdate().

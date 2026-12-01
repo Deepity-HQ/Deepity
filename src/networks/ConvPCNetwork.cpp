@@ -279,7 +279,7 @@ std::vector<float> ConvPCNetwork::Predict(const std::vector<float>& x, int infer
   return result;
 }
 
-void ConvPCNetwork::ProjectForward() noexcept
+void ConvPCNetwork::ProjectForward()
 {
   for (size_t i = 0; i + 1 < layers.size(); ++i)
   {

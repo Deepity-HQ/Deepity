@@ -161,7 +161,7 @@ std::vector<float> SimplePCNetwork::Predict(const std::vector<float>& x, int inf
   return result;
 }
 
-void SimplePCNetwork::ProjectForward() noexcept
+void SimplePCNetwork::ProjectForward()
 {
   for (size_t i = 0; i + 1 < layers.size(); ++i)
   {

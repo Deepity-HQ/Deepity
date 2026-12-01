@@ -73,7 +73,7 @@ void FullConvPCNetwork::Clamp(const std::vector<float>& input)
   layers.front()->ClampState(input);
 }
 
-void FullConvPCNetwork::ProjectForward() noexcept
+void FullConvPCNetwork::ProjectForward()
 {
   for (size_t i = 0; i + 1 < layers.size(); ++i)
   {

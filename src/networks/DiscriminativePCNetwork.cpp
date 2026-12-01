@@ -111,7 +111,7 @@ void DiscriminativePCNetwork::UpdatePrecision()
     layers[i]->UpdatePrecision();
 }
 
-void DiscriminativePCNetwork::ProjectForward() noexcept
+void DiscriminativePCNetwork::ProjectForward()
 {
   for (size_t i = 0; i + 1 < layers.size(); ++i)
   {

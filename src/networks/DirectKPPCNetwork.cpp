@@ -348,7 +348,7 @@ void DirectKPPCNetwork::RefreshPaddedTerminalE() noexcept
   backend->Copy2D(flatTerminalEPadded, PS, terminalE, TS, (size_t)batchSize, TS);
 }
 
-void DirectKPPCNetwork::ProjectForward() noexcept
+void DirectKPPCNetwork::ProjectForward()
 {
   auto pair = [&](size_t i)
   {

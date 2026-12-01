@@ -129,8 +129,10 @@ public:
   /// @brief Seeds hidden layers from a genuine forward pass through
   /// current weights, instead of zero-init. Call after Clamp(), before
   /// the settling loop.
-  void ProjectForward() noexcept
+  void ProjectForward()
   {
+    // A clamped layer above (the training target) is kept; Predict leaves the terminal free, so it
+    // receives mu. Hidden errors stay zero from BeginBatch(), exact because z == mu after this.
     for (size_t i = 0; i + 1 < layers.size(); ++i)
     {
       layers[i]->ComputeMuOnly();

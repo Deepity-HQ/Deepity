@@ -142,7 +142,7 @@ public:
   /// @brief Seeds every hidden layer's belief from a genuine
   /// forward pass through current weights, rather than zero-init.
   /// Assumes the input layer is already clamped.
-  void ProjectForward() noexcept;
+  void ProjectForward();
   /// @brief Same as TrainStep(), but with ProjectForward() called
   /// once after clamping the input, before the settling loop.
   /// @param x The batched input data
