@@ -249,7 +249,6 @@ void FullPCLayer::ComputeMuOnly() noexcept
     return;
 
   size_t Nout = batchSize * nextSize;
-  size_t N = batchSize * size;
 
   if (isClamped && muCacheValid)
   {
