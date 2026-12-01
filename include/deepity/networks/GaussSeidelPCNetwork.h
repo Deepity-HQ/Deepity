@@ -121,7 +121,7 @@ public:
   /// pass through current weights (ComputePrediction() only, no
   /// error/energy side effects). Assumes layers[0] is already
   /// clamped.
-  void ProjectForward() noexcept;
+  void ProjectForward();
 
   /// @brief Sets the learning rate used for weight updates, on
   /// every layer.

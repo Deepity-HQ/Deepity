@@ -936,6 +936,15 @@ if(DEEPITY_BUILD_TESTS)
     add_test(NAME ModelIOVerify COMMAND ModelIOVerify)
     list(APPEND DEEPITY_TEST_TARGETS ModelIOVerify)
 
+    # Bidirectional PC: gradients vs finite differences, learning, generation, save/load.
+    add_executable(BidirectionalPCVerify tests/tBidirectionalPCVerify.cpp)
+    target_link_libraries(BidirectionalPCVerify PRIVATE Deepity)
+    set_target_properties(BidirectionalPCVerify PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin
+    )
+    add_test(NAME BidirectionalPCVerify COMMAND BidirectionalPCVerify)
+    list(APPEND DEEPITY_TEST_TARGETS BidirectionalPCVerify)
+
     # Standalone safetensors reader/writer: round trips, validation, golden files.
     add_executable(SafeTensorsVerify tests/tSafeTensorsVerify.cpp)
     target_link_libraries(SafeTensorsVerify PRIVATE Deepity)

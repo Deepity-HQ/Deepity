@@ -78,6 +78,10 @@ public:
   void RandomizeWeights(std::mt19937& rng, const char* distribution = "normal");
   /// @brief Resets each layer's state without touching learned weights.
   void ResetState() noexcept;
+  /// @brief Prepares for a new batch. Clamping and ProjectForward() overwrite every belief before
+  /// it is read, so only momentum needs zeroing; ePC also reads the previous errors, so it gets
+  /// the full ResetState().
+  void BeginBatch() noexcept;
   /// @brief Clamps the input to the first layer.
   /// @param input Reference to the input vector.
   void Clamp(const std::vector<float>& input);
@@ -89,7 +93,7 @@ public:
   /// @brief Seeds hidden layers from a genuine forward pass through
   /// current weights, instead of zero-init. Call after Clamp(), before
   /// the settling loop.
-  void ProjectForward() noexcept;
+  void ProjectForward();
   /// @brief Computes the terminal layer's error/energy against its
   /// clamped target. Call AFTER clamping the target onto the terminal
   /// layer, and BEFORE DirectFeedbackUpdate().
@@ -197,8 +201,9 @@ public:
   float TrainStepDevice(const float* xDevice, size_t xN, const float* yDevice, size_t yN,
                         int inferenceSteps = 1);
 
-  /// @brief Forward prediction: clamp input, settle with no DFA
-  /// perturbation and no target clamped, read the terminal's beliefs.
+  /// @brief Forward prediction: clamp input, no target clamped, read the terminal's beliefs.
+  /// The forward projection leaves every error at zero, so `inferenceSteps` has no effect here
+  /// and prediction is one forward pass.
   std::vector<float> Predict(const std::vector<float>& x, int inferenceSteps);
   /// @brief Same as Predict(), but xDevice is already a pointer on this
   /// network's own backend device. For GPU interop only -- see

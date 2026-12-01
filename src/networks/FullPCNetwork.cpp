@@ -1,10 +1,11 @@
+#include <deepity/utils/RandomizeDistribution.h>
 #include <algorithm>
 #include <cmath>
 #include <deepity/networks/FullPCNetwork.h>
+#include <deepity/utils/DenormalGuard.h>
+#include <deepity/utils/Optimize.h>
 #include <iostream>
-#include <pmmintrin.h>
 #include <stdexcept>
-#include <xmmintrin.h>
 
 namespace Deep
 {
@@ -32,6 +33,7 @@ void FullPCNetwork::AddLayer(size_t size, size_t nextSize, size_t terminalSize, 
 
 void FullPCNetwork::RandomizeWeights(std::mt19937& rng, const char* distribution)
 {
+  ValidateDistribution(distribution);
   for (auto& l : layers)
     l->RandomizeWeights(rng, distribution);
 }
@@ -40,6 +42,12 @@ void FullPCNetwork::ResetState() noexcept
 {
   for (auto& l : layers)
     l->ResetState();
+}
+
+void FullPCNetwork::BeginBatch() noexcept
+{
+  for (auto& l : layers)
+    useEPC ? l->ResetState() : l->ResetMomentum();
 }
 
 void FullPCNetwork::Clamp(const std::vector<float>& input)
@@ -52,8 +60,10 @@ void FullPCNetwork::ClampDevice(const float* deviceSrc, size_t n)
   layers.front()->ClampStateDevice(deviceSrc, n);
 }
 
-void FullPCNetwork::ProjectForward() noexcept
+void FullPCNetwork::ProjectForward()
 {
+  // A clamped layer above (the training target) is kept; Predict leaves the terminal free, so it
+  // receives mu. Hidden errors stay zero from BeginBatch(), exact because z == mu after this.
   for (size_t i = 0; i + 1 < layers.size(); ++i)
   {
     layers[i]->ComputeMuOnly();
@@ -71,10 +81,8 @@ void FullPCNetwork::ProjectForward() noexcept
 
 void FullPCNetwork::DirectFeedbackUpdate() noexcept
 {
-  // Same staleness fix as UpdateWeights()'s own refresh, and for the
-  // same reason: now called after the settle loop (so its injection
-  // uses the converged terminal error, not the pre-settling one), its
-  // preact/derivative term needs refreshing against the final z too.
+  // Refreshes preact against the final z, as UpdateWeights() does. The terminal error used below
+  // is the last settling step's, not recomputed.
   for (size_t i = 0; i + 1 < layers.size(); ++i)
     layers[i]->ComputeMuOnly();
   for (size_t i = 0; i < layers.size() - 1; ++i)
@@ -98,14 +106,9 @@ float FullPCNetwork::Step(bool needEnergy) noexcept
 
 void FullPCNetwork::EPCStep() noexcept
 {
-  // Forward sweep, bottom to top: reconstruct each hidden layer's belief
-  // from the layer below's just-computed prediction (z_i := mu_{i-1}+e_i,
-  // the paper's s_i := ŝ_i+ε_i), then compute this layer's own mu for the
-  // layer above. The input layer (index 0) is clamped, its mu is already
-  // valid from ClampState()/InvalidateMuCache(); the terminal's error
-  // (against the clamped target, Gaussian or cross-entropy) IS the loss
-  // gradient the backward sweep starts from, unchanged from every other
-  // settling mode.
+  // Forward sweep, bottom to top: z_i := mu_{i-1} + e_i for each hidden layer, then its own mu.
+  // Layer 0 is clamped (mu already valid); the terminal error is the loss gradient the backward
+  // sweep starts from.
   layers[0]->ComputeMuOnly();
   for (size_t i = 1; i + 1 < layers.size(); ++i)
   {
@@ -114,14 +117,12 @@ void FullPCNetwork::EPCStep() noexcept
   }
   GetTerminalLayer()->CalculateState(false);
 
-  // Backward sweep, top to bottom: the terminal's error is the topmost
-  // hidden layer's incoming signal; each layer below then reads the one
-  // above's freshly computed `adjoint`, chaining the FULL gradient
-  // through every layer in one pass (not the one-hop message every
-  // other settling mode uses), then updates its own error in place.
+  // Backward sweep, top to bottom: each layer reads the `adjoint` of the layer above (the FULL
+  // gradient chained through every layer, not the one-hop message other modes use) and updates
+  // its own error in place.
   const float* adjointAbove = GetTerminalLayer()->GetErrors();
   bool firstHop = true; // see ComputeAdjoint()'s adjointAboveScale docs
-  for (size_t i = layers.size() - 2; i >= 1; --i)
+  for (int i = (int)layers.size() - 2; i >= 1; --i)
   {
     layers[i]->ComputeAdjoint(adjointAbove, firstHop ? -1.0f : 1.0f);
     firstHop = false;
@@ -132,12 +133,9 @@ void FullPCNetwork::EPCStep() noexcept
 
 void FullPCNetwork::UpdateWeights() noexcept
 {
-  // preact is only refreshed by ComputeMuOnly(), which Step()/EPCStep()
-  // call against last iteration's z, before this same iteration's
-  // UpdateState() advances z -- so without this refresh, the weight
-  // gradient's derivative term (read from preact below) would be one
-  // settling step stale relative to the activity (z) it multiplies
-  // against. Same bug, same fix as DirectKPPCNetwork::UpdateWeights().
+  // Refreshes preact against the current z: Step()/EPCStep() compute it before UpdateState() moves
+  // z, so it would be one settling step stale. The errors e are NOT refreshed on purpose (last
+  // settling step's; refreshing was tested: no gain from 5 steps up, worse at 1).
   for (size_t i = 0; i + 1 < layers.size(); ++i)
     layers[i]->ComputeMuOnly();
   for (size_t i = 0; i + 1 < layers.size(); i++)
@@ -150,7 +148,9 @@ void FullPCNetwork::UpdateWeights() noexcept
 float FullPCNetwork::TrainStep(const std::vector<float>& x, const std::vector<float>& y,
                                int inferenceSteps)
 {
-  ResetState();
+  DenormalGuard denormals;
+  DynamicThread(batchSize);
+  BeginBatch();
   Clamp(x);
   GetTerminalLayer()->ClampState(y);
   return TrainStepSettle(inferenceSteps);
@@ -159,7 +159,9 @@ float FullPCNetwork::TrainStep(const std::vector<float>& x, const std::vector<fl
 float FullPCNetwork::TrainStepDevice(const float* xDevice, size_t xN, const float* yDevice,
                                      size_t yN, int inferenceSteps)
 {
-  ResetState();
+  DenormalGuard denormals;
+  DynamicThread(batchSize);
+  BeginBatch();
   ClampDevice(xDevice, xN);
   GetTerminalLayer()->ClampStateDevice(yDevice, yN);
   return TrainStepSettle(inferenceSteps);
@@ -200,11 +202,9 @@ float FullPCNetwork::TrainStepSettle(int inferenceSteps)
         graphCaptured = true;
         capturedInferenceSteps = inferenceSteps;
 
-        // settleStep()'s own InvalidateMuCache() calls above only run
-        // under useIPC; without it, nothing clears a clamped layer's
-        // mu-cache after this recording pass, so the fresh CalculateState()
-        // read below would wrongly reuse mu from before this call's own
-        // weight update (see ConvPCNetwork::TrainStep()'s identical bug).
+        // Without useIPC nothing clears a clamped layer's mu-cache after this recording pass, so
+        // the next CalculateState() would reuse mu from before this call's weight update (same
+        // bug as ConvPCNetwork::TrainStep()).
         for (auto& l : layers)
           l->InvalidateMuCache();
       }
@@ -252,7 +252,9 @@ float FullPCNetwork::TrainStepSettle(int inferenceSteps)
 
 std::vector<float> FullPCNetwork::Predict(const std::vector<float>& x, int inferenceSteps)
 {
-  ResetState();
+  DenormalGuard denormals;
+  DynamicThread(batchSize);
+  BeginBatch();
   Clamp(x);
   return PredictSettle(inferenceSteps);
 }
@@ -260,13 +262,18 @@ std::vector<float> FullPCNetwork::Predict(const std::vector<float>& x, int infer
 std::vector<float> FullPCNetwork::PredictDevice(const float* xDevice, size_t xN,
                                                 int inferenceSteps)
 {
-  ResetState();
+  DenormalGuard denormals;
+  DynamicThread(batchSize);
+  BeginBatch();
   ClampDevice(xDevice, xN);
   return PredictSettle(inferenceSteps);
 }
 
 std::vector<float> FullPCNetwork::PredictSettle(int inferenceSteps)
 {
+  // ProjectForward() leaves every error at exactly zero, so settling changes nothing and a plain
+  // forward pass gives the same bits. Zeroing the count also keeps the graph cache key stable.
+  inferenceSteps = 0;
   auto settleStep = [this]()
   {
     if (useEPC)
@@ -280,21 +287,15 @@ std::vector<float> FullPCNetwork::PredictSettle(int inferenceSteps)
 
   FullPCLayer* terminal = GetTerminalLayer();
 
-  // Everything from here down is pure forward/settling work, reading
-  // only the buffers Clamp() just filled -- no weight update, no
-  // DirectFeedbackUpdate(), no terminal ClampState(), unlike TrainStep().
-  // Captured into its OWN graph slot (kPredictGraphSlot), separate from
-  // TrainStep()'s: an online caller that calls both every step (e.g. a
-  // 0-settling-step readout before each training update) would otherwise
-  // evict TrainStep()'s graph and force a full recapture on every single
-  // call, since BeginGraphCapture()/EndGraphCapture() used to only ever
-  // address one shared slot.
+  // Pure forward/settling work on what Clamp() just filled: no weight update, no
+  // DirectFeedbackUpdate(), no terminal clamp. It has its own graph slot (kPredictGraphSlot) so
+  // calling Predict() and TrainStep() every step does not evict each other's graph.
   auto settleAndProject = [&]()
   {
     ProjectForward();
     for (int t = 0; t < inferenceSteps; t++)
       settleStep();
-    if (terminal->GetCrossEntropy())
+    if (inferenceSteps > 0 && terminal->GetCrossEntropy())
     {
       FullPCLayer* below = layers[layers.size() - 2].get();
       below->ComputeMuOnly();
@@ -349,15 +350,9 @@ std::vector<float> FullPCNetwork::PredictSettle(int inferenceSteps)
 
 void FullPCNetwork::Compile()
 {
-  // terminalSize is supplied on every AddLayer() call rather than
-  // inferred, since the true terminal layer isn't known until the whole
-  // network is assembled, validate it now against the actual last
-  // layer's size. A mismatch here previously went uncaught: the DFA
-  // feedback GEMM in DirectFeedbackUpdate() would read past the real
-  // (smaller) terminal error buffer using the wrong terminalSize as its
-  // GEMM dimension, corrupting W with garbage/inf on the very first
-  // TrainStep(), confirmed by reproducing exactly this with a
-  // deliberately wrong terminalSize.
+  // terminalSize is passed on every AddLayer(), so check it against the real last layer now.
+  // A mismatch made the DFA GEMM in DirectFeedbackUpdate() read past the terminal error buffer
+  // and fill W with garbage/inf on the first TrainStep() (reproduced).
   if (!layers.empty() && layers.back()->GetInputSize() != layers.back()->GetTerminalSize())
   {
     throw std::invalid_argument(
@@ -367,11 +362,24 @@ void FullPCNetwork::Compile()
         std::to_string(layers.back()->GetInputSize()) + ").");
   }
 
-#pragma omp parallel
+  // Checked before any memory is allocated, so a throw leaves the network uncompiled.
+  if (useResidualConnections)
   {
-    _MM_SET_FLUSH_ZERO_MODE(_MM_FLUSH_ZERO_ON);
-    _MM_SET_DENORMALS_ZERO_MODE(_MM_DENORMALS_ZERO_ON);
+    for (int l = 2; l <= (int)layers.size() - 2; ++l)
+    {
+      const FullPCLayer* layer = layers[l - 1].get();
+      if (layer->GetInputSize() != layer->GetOutputSize())
+      {
+        throw std::invalid_argument("FullPCNetwork::Compile(): residual connections require "
+                                    "matching width, layer index " +
+                                    std::to_string(l - 1) + " has input size " +
+                                    std::to_string(layer->GetInputSize()) + " but output size " +
+                                    std::to_string(layer->GetOutputSize()) + ".");
+      }
+    }
   }
+
+  FlushDenormalsOnWorkers();
   size_t total_floats_needed = 0;
   for (auto& layer : layers)
     total_floats_needed += layer->GetRequiredFloats();
@@ -398,18 +406,14 @@ void FullPCNetwork::Compile()
   }
 #endif
 
-  // muPC scaling / residual connections: OFF by default (a=1.0,
-  // useResidual=false on every layer already, from FullPCLayer's
-  // own constructor defaults), only touch anything if the
-  // corresponding network-level toggle was actually set.
+  // muPC scaling and residuals are OFF by default (a=1.0, useResidual=false from the layer
+  // constructor), so only act if the network-level toggle was set.
   if (!useMuPCScaling && !useResidualConnections)
     return;
 
-  // L = number of real, weight-bearing layers (excludes the
-  // terminal-only layer, layers.back(), whose nextSize == 0).
-  // H = number of hidden z's (L-1). Mirrors the muPC prototype's
-  // own L/H definitions exactly, verified by hand against its
-  // [784,256,256,10] example before writing this.
+  // L = weight-bearing layers (all but the terminal-only layers.back(), whose nextSize == 0).
+  // H = hidden z's (L-1). Same L/H definitions as the muPC prototype, checked by hand against its
+  // [784,256,256,10] example.
   const int L = (int)layers.size() - 1;
   const int H = L - 1;
 
@@ -451,16 +455,7 @@ void FullPCNetwork::Compile()
   {
     for (int l = 2; l <= H; ++l)
     {
-      FullPCLayer* layer = layers[l - 1].get();
-      if (layer->GetInputSize() != layer->GetOutputSize())
-      {
-        throw std::invalid_argument("FullPCNetwork::Compile(): residual connections require "
-                                    "matching width, layer index " +
-                                    std::to_string(l - 1) + " has input size " +
-                                    std::to_string(layer->GetInputSize()) + " but output size " +
-                                    std::to_string(layer->GetOutputSize()) + ".");
-      }
-      layer->SetResidual(true);
+      layers[l - 1]->SetResidual(true);
     }
   }
 }

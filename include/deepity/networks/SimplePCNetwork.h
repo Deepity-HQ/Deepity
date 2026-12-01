@@ -171,7 +171,7 @@ public:
   /// already clamped before this is called.
   /// @warning Layer 0's error (e) and this call's energy return value
   /// are meaningless here; only mu is used.
-  void ProjectForward() noexcept;
+  void ProjectForward();
 
   /// @brief Full train step with forward-projection initialization,
   /// all in one call: reset, clamp, project, settle, update weights,

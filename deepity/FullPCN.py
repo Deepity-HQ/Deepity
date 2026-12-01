@@ -77,10 +77,21 @@ class FullPCN:
             (plain Gaussian energy everywhere else). Safe to toggle any
             time after configure().
 
-    use_mu_pc_scaling and use_residual_connections are compile()-time
-    decisions: set them via configure(), not afterwards. The other four
-    extras are read fresh every settling step and can be flipped at any
-    point via their own set_use_*() method.
+        use_bpc / bpc_alpha_gen / bpc_alpha_disc / bpc_input_activation:
+            Bidirectional PC: every layer also learns top-down weights
+            that predict its own state from the layer above, so one
+            network classifies (image in, label out) and generates
+            (label in, image out, see generate()). Replaces DKP's direct
+            feedback, and wants more settling steps (about 8 to train,
+            100 to predict). Compile()-time only; CPU, float32/float64
+            only; cannot combine with muPC scaling, residual connections,
+            ePC or cross-entropy. See Oliviers, Tang & Bogacz,
+            https://arxiv.org/abs/2505.23415.
+
+    use_mu_pc_scaling, use_residual_connections and use_bpc are
+    compile()-time decisions: set them via configure(), not afterwards.
+    The other four extras are read fresh every settling step and can be
+    flipped at any point via their own set_use_*() method.
 
     dtype selects which templated C++ backend (FullPCNetworkT<T>) this
     instance wraps: "float32" (the default, every existing caller's
@@ -255,6 +266,10 @@ class FullPCN:
         use_momentum: bool = False,
         momentum_beta: float = 0.9,
         use_cross_entropy: bool = False,
+        use_bpc: bool = False,
+        bpc_alpha_gen: float = 0.01,
+        bpc_alpha_disc: float = 1.0,
+        bpc_input_activation: str = "tanh",
         seed: Optional[int] = None,
         dist: str = "normal",
         center_weights: bool = False,
@@ -286,6 +301,17 @@ class FullPCN:
         use_momentum, momentum_beta, use_cross_entropy:
             See the class docstring; every extra is OFF by default.
 
+        use_bpc:
+            Bidirectional PC, see the class docstring.
+
+        bpc_alpha_gen, bpc_alpha_disc:
+            Weights on the top-down and bottom-up errors. The top-down
+            errors are larger, so alpha_gen is usually much smaller.
+
+        bpc_input_activation:
+            Activation of the top-down prediction of the input layer:
+            "tanh" for data in [-1, 1], "linear" for unbounded data.
+
         seed:
             Optional seed for weight randomization, for reproducible
             runs. None (the default) uses a nondeterministic seed.
@@ -299,6 +325,14 @@ class FullPCN:
         center_weights:
             Re-center each layer's W rows after every weight update.
         """
+        if use_bpc:
+            if self.device != "cpu" or self.dtype not in ("float32", "float64"):
+                raise ValueError("use_bpc supports device='cpu' with dtype 'float32' or 'float64' only.")
+            if use_mu_pc_scaling or use_residual_connections or use_epc or use_cross_entropy:
+                raise ValueError(
+                    "use_bpc cannot combine with use_mu_pc_scaling, use_residual_connections, use_epc or use_cross_entropy."
+                )
+
         self._learning_rate = learning_rate
         self._inference_rate = inference_rate
         self._feedback_rate = feedback_rate
@@ -318,6 +352,8 @@ class FullPCN:
         # in configure() itself.
         self._impl.set_use_mu_pc_scaling(use_mu_pc_scaling)
         self._impl.set_use_residual_connections(use_residual_connections)
+        if use_bpc:
+            self._impl.set_use_bidirectional(True, bpc_alpha_gen, bpc_alpha_disc, bpc_input_activation)
         self._impl.set_use_ipc(use_ipc)
         self._impl.set_use_epc(use_epc)
         self._impl.set_use_momentum(use_momentum, momentum_beta)
@@ -342,6 +378,10 @@ class FullPCN:
             "use_momentum": use_momentum,
             "momentum_beta": momentum_beta,
             "use_cross_entropy": use_cross_entropy,
+            "use_bpc": use_bpc,
+            "bpc_alpha_gen": bpc_alpha_gen,
+            "bpc_alpha_disc": bpc_alpha_disc,
+            "bpc_input_activation": bpc_input_activation,
             "dist": dist,
             "center_weights": center_weights,
         }
@@ -531,8 +571,9 @@ class FullPCN:
         X: InputArray,
         inference_steps: Optional[int] = None,
     ) -> npt.NDArray[np.float32]:
-        """Run inference on `X`, settling for `inference_steps` iterations (default: the model's
-        `default_inference_steps`, which a loaded model file sets).
+        """Run inference on `X` (default steps: the model's `default_inference_steps`, which a
+        loaded model file sets). Without bPC this is one forward pass and `inference_steps` has
+        no effect, because the forward projection leaves every error at zero.
         @return The terminal layer's beliefs."""
         self._require_configured()
 
@@ -554,6 +595,21 @@ class FullPCN:
                 inference_steps,
             )
         )
+
+    def generate(
+        self,
+        Y: InputArray,
+        inference_steps: int = 100,
+    ) -> npt.NDArray[np.float32]:
+        """Bidirectional PC only: clamp the output layer to `Y` (for example one-hot labels), leave
+        the input layer free, and settle for `inference_steps` iterations.
+        @return The input layer's beliefs, one generated sample per row of `Y`."""
+        self._require_configured()
+
+        if not self._flags.get("use_bpc"):
+            raise RuntimeError("generate() needs a network configured with use_bpc=True.")
+
+        return np.asarray(self._impl.generate(to_numpy(Y, self._np_dtype).flatten(), inference_steps))
 
     def fit(
         self,

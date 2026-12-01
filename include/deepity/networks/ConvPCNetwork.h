@@ -52,7 +52,7 @@ public:
   /// @brief Initializes every layer's weights randomly.
   /// @param distribution Forwarded to every layer's RandomizeWeights();
   /// see ConvPCLayer::RandomizeWeights()'s own doc comment.
-  void RandomizeWeights(std::mt19937& rng, const char* distribution = "normal") noexcept;
+  void RandomizeWeights(std::mt19937& rng, const char* distribution = "normal");
   /// @brief Resets the beliefs (z) on every layer.
   void ResetState() noexcept;
   /// @brief Clamps the flattened, batched input to the first
@@ -110,7 +110,7 @@ public:
   /// @brief Seeds hidden layers from a genuine forward pass through
   /// current weights, instead of zero-init. Call after Clamp(),
   /// before the settling loop.
-  void ProjectForward() noexcept;
+  void ProjectForward();
   /// @brief Full train step with forward-projection init: clamp
   /// input, project forward, clamp target, settle, update weights,
   /// return the final energy.

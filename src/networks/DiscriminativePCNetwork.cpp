@@ -1,3 +1,4 @@
+#include <deepity/utils/RandomizeDistribution.h>
 #include <deepity/backend/Backend.h>
 #include <deepity/networks/DiscriminativePCNetwork.h>
 #include <deepity/utils/ModelIO.h>
@@ -65,6 +66,7 @@ void DiscriminativePCNetwork::AddLayer(int size, int nextSize, float lr, float i
 
 void DiscriminativePCNetwork::RandomizeWeights(std::mt19937& rng, const char* distribution)
 {
+  ValidateDistribution(distribution);
   for (auto& l : layers)
     l->RandomizeWeights(rng, distribution);
 }
@@ -109,7 +111,7 @@ void DiscriminativePCNetwork::UpdatePrecision()
     layers[i]->UpdatePrecision();
 }
 
-void DiscriminativePCNetwork::ProjectForward() noexcept
+void DiscriminativePCNetwork::ProjectForward()
 {
   for (size_t i = 0; i + 1 < layers.size(); ++i)
   {
@@ -220,6 +222,8 @@ std::vector<float> DiscriminativePCNetwork::PredictWithProjection(const std::vec
   ProtectFPU();
   ResetState();
   Clamp(x);
+  // ProjectForward() leaves every error at exactly zero, so settling changes nothing.
+  inferenceSteps = 0;
 
   auto settleAndProject = [&]()
   {

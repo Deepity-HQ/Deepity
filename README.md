@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="resources/deepity-mark.png" alt="Deepity logo" width="250"/>
+  <img src="https://deepity.dev/Branding/Deepity-01.jpg" alt="Deepity logo" width="250"/>
 </p>
 
 # Deepity
@@ -8,7 +8,7 @@
 
 [Website & Documentation](https://deepity.dev) • [PyPI](https://pypi.org/project/pydeepity/) • [Quick Start](#quick-start) • [Benchmarks](#performance--benchmarks) • [Contributing](#contributing)
 
-> **At a glance:** Deepity's `SimplePCN` reaches **98.21%** MNIST test accuracy in **487.5s** on a laptop CPU, faster than the two established predictive-coding libraries, jpc (JAX) and ngc-learn, at matching or better accuracy on an identical setup. On GPU, `DKPPCN`'s batched training path scales with network depth far better than hand-rolled backpropagation: by 2048 layers, backprop runs 2 to 5x slower at matched width and batch size. Details, and where Deepity does *not* win, are in [Performance & Benchmarks](#performance--benchmarks).
+> **At a glance:** Deepity's `SimplePCN` reaches **98.21%** MNIST test accuracy in **487.5s** on a laptop CPU, faster than the two established predictive-coding libraries, jpc (JAX) and ngc-learn, at matching or better accuracy on an identical setup. On GPU, `DKPPCN`'s batched training path scales with network depth far better than hand-rolled backpropagation: by 2048 layers, backprop runs 2 to 5x slower at matched width and batch size. Details, and where Deepity does _not_ win, are in [Performance & Benchmarks](#performance--benchmarks).
 
 ---
 
@@ -30,7 +30,7 @@
 
 Most neural networks today (anything you'd build in PyTorch or TensorFlow) learn with **backpropagation**: the network makes a prediction, measures how wrong it is at the output, and sends that error backward through every layer in one big pass.
 
-**Predictive Coding Networks (PCNs)** learn differently. Each layer learns from a *local* signal: how far its own activity is from what the layer next to it predicted, instead of waiting for one global error to flow back from the output. The idea comes from neuroscience, where it's a leading theory of how the brain learns.
+**Predictive Coding Networks (PCNs)** learn differently. Each layer learns from a _local_ signal: how far its own activity is from what the layer next to it predicted, instead of waiting for one global error to flow back from the output. The idea comes from neuroscience, where it's a leading theory of how the brain learns.
 
 Deepity is an engine for building and training these networks quickly:
 
@@ -58,14 +58,14 @@ The total amount of prediction error across the network is called its **energy**
 Deepity implements two ways of turning prediction errors into weight updates:
 
 - **Classic settling** (`SimplePCN`, `FullPCN`, and most other variants): every layer's guess is refined over several settling steps, as described above, before the weights update.
-- **Direct Kolen-Pollack, or DKP** (`DKPPCN`): trains a separate set of *feedback* weights alongside the normal forward weights, instead of reusing the forward weights to send predictions back down. In practice it needs far fewer settling steps: `DKPPCN` below uses 2 where `SimplePCN` uses 20, which is most of why it's dramatically faster, at a real accuracy cost (see the [MNIST comparison](#mnist-matched-configuration)).
+- **Direct Kolen-Pollack, or DKP** (`DKPPCN`): trains a separate set of _feedback_ weights alongside the normal forward weights, instead of reusing the forward weights to send predictions back down. In practice it needs far fewer settling steps: `DKPPCN` below uses 2 where `SimplePCN` uses 20, which is most of why it's dramatically faster, at a real accuracy cost (see the [MNIST comparison](#mnist-matched-configuration)).
 
 ---
 
 ## Why use predictive coding?
 
-- **No stored backward graph.** Backpropagation has to keep the entire forward computation in memory until the backward pass runs. In a PCN, each layer's update depends only on its own local prediction error, so Deepity never stores a backward computation graph. *(O(1) memory footprint for the learning signal.)*
-- **No weight-transport requirement.** In backpropagation, each layer's backward pass must use the exact transpose of its forward weights, which is one of the main reasons it's considered biologically implausible. Deepity's local updates don't inherit that constraint, and DKP relaxes it further by *learning* the feedback pathway instead of assuming it.
+- **No stored backward graph.** Backpropagation has to keep the entire forward computation in memory until the backward pass runs. In a PCN, each layer's update depends only on its own local prediction error, so Deepity never stores a backward computation graph. _(O(1) memory footprint for the learning signal.)_
+- **No weight-transport requirement.** In backpropagation, each layer's backward pass must use the exact transpose of its forward weights, which is one of the main reasons it's considered biologically implausible. Deepity's local updates don't inherit that constraint, and DKP relaxes it further by _learning_ the feedback pathway instead of assuming it.
 - **Scales better with depth on real GPUs.** Backpropagation has to wait for layer L's gradient before it can compute layer L-1's: a strict, sequential chain through every layer. A PCN's layers update from local signals that don't depend on each other, so a batched implementation can update many layers at once instead of one at a time. Measured on an A100: `DKPPCN`'s batched CUDA path trains faster than a hand-rolled backpropagation network of the same depth and width starting around 32 layers, and the gap keeps growing as depth increases. See [Depth scaling](#depth-scaling-dkp-pc-vs-backpropagation-gpu) below.
 - **A good fit for future hardware too.** That same locality is also why the research literature is interested in predictive coding for neuromorphic and edge hardware, where it's a separate, longer-term direction from the GPU result above.
 
@@ -143,12 +143,12 @@ Run `train_step` in a loop over your data and the energy should fall as the netw
 
 ## Which network should I use?
 
-| If you want... | Use | Notes |
-|---|---|---|
-| The simplest, most standard predictive coding | `SimplePCN` | Classic settling. The best place to start, and the network behind the headline MNIST result. |
-| Much faster training, accepting some accuracy loss | `DKPPCN` | Direct Kolen-Pollack feedback, so very few settling steps are needed (2 instead of 20 in the benchmarks). |
-| Recent research techniques, switchable one at a time | `FullPCN` | Includes DKP and adds optional extras such as µPC scaling, residual connections, incremental PC (iPC), error-based PC (ePC), momentum settling and a cross-entropy output. Everything is off by default. |
-| Image data | The convolutional variants | Convolutional PCNs, used in the ImageNet research scripts. |
+| If you want...                                       | Use                        | Notes                                                                                                                                                                                                    |
+| ---------------------------------------------------- | -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The simplest, most standard predictive coding        | `SimplePCN`                | Classic settling. The best place to start, and the network behind the headline MNIST result.                                                                                                             |
+| Much faster training, accepting some accuracy loss   | `DKPPCN`                   | Direct Kolen-Pollack feedback, so very few settling steps are needed (2 instead of 20 in the benchmarks).                                                                                                |
+| Recent research techniques, switchable one at a time | `FullPCN`                  | Includes DKP and adds optional extras such as µPC scaling, residual connections, incremental PC (iPC), error-based PC (ePC), momentum settling and a cross-entropy output. Everything is off by default. |
+| Image data                                           | The convolutional variants | Convolutional PCNs, used in the ImageNet research scripts.                                                                                                                                               |
 
 ---
 
@@ -164,17 +164,17 @@ MNIST is a standard dataset of handwritten digits (0–9); the task is to classi
 
 The network is 784&rarr;512&rarr;512&rarr;10 (sigmoid), with T=20 settling steps/batch, batch size 250, 100 epochs, and AdamW lr=0.00373 with 0.94/epoch decay, identical across the first two columns so the comparison is apples-to-apples.
 
-| | Deepity `SimplePCN` | Deepity `SimplePCN` (CUDA) | jpc (JAX) | jpc (JAX, CUDA) | ngc-learn `pc_discrim` | PyTorch backprop (control) | PyTorch backprop (control, CUDA) |
-|---|---|---|---|---|---|---|---|
-| Test / dev accuracy | **98.21%** | 98.08% | 97.55% | 94.76% | 98% (best dev) | 97.51% | 97.70% |
-| Wall-clock, 100 epochs | 487.5s | **66.8s** | 531.4s | 676.1s | 1707.7s | 627.8s | 61.9s |
-| Command | `python examples/mnist.py 7 100 20` | `python examples/mnist_cuda.py 7 100 20` | `python experiments/benchmark_jpc_mnist.py 7 100` | `python experiments/benchmark_jpc_mnist_cuda.py 7 100` | [ngc-museum](https://github.com/NACLab/ngc-museum)'s `pc_discrim` exhibit, unmodified | `python examples/test_ffnn_deep.py 7 100` | `python examples/test_ffnn_deep_cuda.py 7 100` |
-| Raw log | `research/benchmark_logs/mnist_simd_fusion_confirm.txt` | `research/benchmark_logs/mnist_cuda_run.txt` | `research/benchmark_logs/jpc_mnist_run.txt` | `research/benchmark_logs/jpc_mnist_run_cuda.txt` | `research/benchmark_logs/ngclearn_pc_discrim_mnist.txt` | `research/benchmark_logs/bp_control_mnist.txt` | `research/benchmark_logs/bp_control_mnist_cuda.txt` |
+|                        | Deepity `SimplePCN`                                     | Deepity `SimplePCN` (CUDA)                   | jpc (JAX)                                         | jpc (JAX, CUDA)                                        | ngc-learn `pc_discrim`                                                                | PyTorch backprop (control)                     | PyTorch backprop (control, CUDA)                    |
+| ---------------------- | ------------------------------------------------------- | -------------------------------------------- | ------------------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------------- | ---------------------------------------------- | --------------------------------------------------- |
+| Test / dev accuracy    | **98.21%**                                              | 98.08%                                       | 97.55%                                            | 94.76%                                                 | 98% (best dev)                                                                        | 97.51%                                         | 97.70%                                              |
+| Wall-clock, 100 epochs | 487.5s                                                  | **66.8s**                                    | 531.4s                                            | 676.1s                                                 | 1707.7s                                                                               | 627.8s                                         | 61.9s                                               |
+| Command                | `python examples/mnist.py 7 100 20`                     | `python examples/mnist_cuda.py 7 100 20`     | `python experiments/benchmark_jpc_mnist.py 7 100` | `python experiments/benchmark_jpc_mnist_cuda.py 7 100` | [ngc-museum](https://github.com/NACLab/ngc-museum)'s `pc_discrim` exhibit, unmodified | `python examples/test_ffnn_deep.py 7 100`      | `python examples/test_ffnn_deep_cuda.py 7 100`      |
+| Raw log                | `research/benchmark_logs/mnist_simd_fusion_confirm.txt` | `research/benchmark_logs/mnist_cuda_run.txt` | `research/benchmark_logs/jpc_mnist_run.txt`       | `research/benchmark_logs/jpc_mnist_run_cuda.txt`       | `research/benchmark_logs/ngclearn_pc_discrim_mnist.txt`                               | `research/benchmark_logs/bp_control_mnist.txt` | `research/benchmark_logs/bp_control_mnist_cuda.txt` |
 
 - **Deepity vs. jpc** is the closest comparison: both are predictive-coding implementations on the same architecture, settling-step count, batch size, epoch count and optimizer schedule. jpc is built on JAX/XLA; Deepity is hand-tuned C++. Deepity trains faster at matching accuracy.
 - **Deepity vs. ngc-learn:** identical architecture, settling-step count, batch size, epoch count, forward-projection init and optimizer schedule, run as two independent predictive-coding implementations on the same machine. Deepity reaches equal-or-better accuracy in less time.
 - **The CUDA columns** are the same network/hyperparameters as their CPU counterparts, run on a single A100 (OSC Ascend cluster) instead. Deepity goes **~7.3x faster** on GPU; the PyTorch backprop control goes only ~10x faster (627.8s to 61.9s) while Deepity's PC settling loop (T=20 steps/batch, far more GEMM-bound work per batch than one backprop pass) closes most of the CPU-to-GPU gap that separated them on CPU -- the two backends land within 4.9s of each other on GPU versus a 140s gap on CPU. Deepity's per-epoch energy trace climbs in the back half of training (still converges, accuracy stays 99.8-100%) once the batches become perfectly separable; this is the known softmax-cross-entropy-at-the-separable-optimum sensitivity `TERMINAL_FEED_WEIGHT_DECAY` is tuned against (see `examples/mnist_cuda.py`'s own comment), not a CUDA-specific issue -- the same stabilizer constant was carried over unretuned from the CPU run. The CUDA number also reflects a graph-capture fix to `SimplePCNetwork::PredictWithProjection` (previously ungraphed, confirmed via `nsys` to cut per-batch kernel-launch overhead roughly in half for the accuracy-check/eval path) -- a small, real win (68.4s to 66.8s), not a new baseline worth re-deriving the rest of the comparison around. Full `nsys`-driven investigation, including a second confirmed-but-modest overhead source (per-batch energy reporting forces a redundant ungraphed forward/error pass, worth ~2s, not implemented as a permanent fix since it would lose a diagnostic that's had real value) and why the remaining gap to PyTorch (CUDA) looks architecturally inherent rather than fixable: `research/benchmark_logs/mnist_cuda_graph_capture_investigation.txt`.
-- **jpc gets SLOWER on GPU, not faster** (531.4s on CPU vs 676.1s on GPU) -- the one case here where CUDA actively hurts. Two compounding reasons: (1) XLA's GEMM-fusion autotuner compiles and benchmarks 325 candidate kernel configs against the GPU once per process (visible in `research/benchmark_logs/jpc_mnist_run_cuda.txt`'s own warning), a ~95s fixed cost absorbed entirely by epoch 1 (100.6s vs a steady-state ~5.8s/epoch after); (2) even past that warmup, steady-state throughput is *still* slightly slower on GPU (~5.8s/epoch) than CPU (~5.3s/epoch) for this network -- an A100 is wildly overprovisioned for a 784-512-512-10, batch-250 MLP, so per-operation kernel-launch/dispatch overhead dominates over actual compute. This hits jpc especially hard because `jpc.make_pc_step`'s settling loop is a `diffrax`-integrated ODE solve over 20 sequential steps per batch -- many small, serialized kernel launches, exactly the pattern GPU dispatch overhead punishes, unlike Deepity's hand-written CUDA kernels or PyTorch's single-pass backprop (neither pays a 20-step-per-batch launch tax), which is why those two sped up on GPU while jpc didn't.
+- **jpc gets SLOWER on GPU, not faster** (531.4s on CPU vs 676.1s on GPU) -- the one case here where CUDA actively hurts. Two compounding reasons: (1) XLA's GEMM-fusion autotuner compiles and benchmarks 325 candidate kernel configs against the GPU once per process (visible in `research/benchmark_logs/jpc_mnist_run_cuda.txt`'s own warning), a ~95s fixed cost absorbed entirely by epoch 1 (100.6s vs a steady-state ~5.8s/epoch after); (2) even past that warmup, steady-state throughput is _still_ slightly slower on GPU (~5.8s/epoch) than CPU (~5.3s/epoch) for this network -- an A100 is wildly overprovisioned for a 784-512-512-10, batch-250 MLP, so per-operation kernel-launch/dispatch overhead dominates over actual compute. This hits jpc especially hard because `jpc.make_pc_step`'s settling loop is a `diffrax`-integrated ODE solve over 20 sequential steps per batch -- many small, serialized kernel launches, exactly the pattern GPU dispatch overhead punishes, unlike Deepity's hand-written CUDA kernels or PyTorch's single-pass backprop (neither pays a 20-step-per-batch launch tax), which is why those two sped up on GPU while jpc didn't.
 - **The PyTorch columns are a reference point, not a PC run.** It's single-pass backprop (one forward and one backward pass per batch) against the same targets via MSE loss. It does one pass per batch where PC does T=20 settling passes, so it isn't directly comparable to the PC columns.
 
 **The faster option:** `DKPPCN` (784&rarr;512&rarr;10, batch size 1000, only 2 inference steps/batch instead of 20) reaches 95.97% in 49.6s on the same CPU (`python examples/mnist_dkppcn.py 7 50 2 cpu`, `research/benchmark_logs/DKPPCN_native_mkl.txt`). That's a different point on the speed/accuracy trade-off curve.
@@ -202,7 +202,7 @@ uv run python build.py Release OpenBLAS --fast
 ./build/Release/bin/GflopsBenchmark
 ```
 
-**How the FLOPs are counted** (from the file's own header comment): for a layer transitioning $\text{size} \to \text{nextSize}$ at a given $\text{batchSize}$, each settling step runs two matrix multiplications (GEMMs) of matched cost, the forward prediction GEMM and the feedback GEMM, each costing $2 \cdot \text{batchSize} \cdot \text{size} \cdot \text{nextSize}$ FLOPs (one multiply plus one add per multiply-accumulate, the standard convention). `UpdateWeights()` runs a third, equally sized GEMM once per *train step* (not once per settling step) for the weight gradient. Summed over every weighted layer transition:
+**How the FLOPs are counted** (from the file's own header comment): for a layer transitioning $\text{size} \to \text{nextSize}$ at a given $\text{batchSize}$, each settling step runs two matrix multiplications (GEMMs) of matched cost, the forward prediction GEMM and the feedback GEMM, each costing $2 \cdot \text{batchSize} \cdot \text{size} \cdot \text{nextSize}$ FLOPs (one multiply plus one add per multiply-accumulate, the standard convention). `UpdateWeights()` runs a third, equally sized GEMM once per _train step_ (not once per settling step) for the weight gradient. Summed over every weighted layer transition:
 
 $$
 \text{FLOPs}_{\text{train-step}} = \sum_{\text{layers}} \text{batchSize} \cdot \text{size} \cdot \text{nextSize} \cdot (4 \cdot \text{numSteps} + 2)
@@ -210,13 +210,13 @@ $$
 
 Plugged in for the benchmarked network ($\text{batchSize}=256$, $\text{numSteps}=20$, constant factor $256 \cdot (4 \cdot 20 + 2) = 256 \cdot 82 = 20{,}992$):
 
-| Layer transition | size × nextSize |
-|---|---|
-| 784 → 512 | 401,408 |
-| 512 → 256 | 131,072 |
-| 256 → 64 | 16,384 |
-| 64 → 10 | 640 |
-| **Σ (size × nextSize)** | **549,504** |
+| Layer transition        | size × nextSize |
+| ----------------------- | --------------- |
+| 784 → 512               | 401,408         |
+| 512 → 256               | 131,072         |
+| 256 → 64                | 16,384          |
+| 64 → 10                 | 640             |
+| **Σ (size × nextSize)** | **549,504**     |
 
 $$
 \text{FLOPs}_{\text{train-step}} = 549{,}504 \times 20{,}992 \approx 11.54\ \text{GFLOP}
@@ -236,14 +236,14 @@ The same FLOP-accounting formula applied to the full [MNIST, matched configurati
 
 **What this measures:** how long a full load of a saved model takes (every byte touched), for a 512 MiB file of 8 float32 tensors. `experiments/benchmark_model_io.py` writes the same tensors in each format and times the best of 5 loads, warm page cache, on an OSC Ascend node. Details and the command to reproduce are in [docs/model-format.md](docs/model-format.md#load-speed).
 
-| Load | Time | Throughput |
-|---|---|---|
-| Deepity file, mmap, verify off | 101.6 ms | 5.28 GB/s |
-| `deepity.read_tensors`, mmap, verify off | 115.1 ms | 4.66 GB/s |
-| `safetensors.numpy.load_file` | 189.2 ms | 2.84 GB/s |
-| `deepity.read_tensors`, copy, verify off | 201.2 ms | 2.67 GB/s |
-| Deepity file, mmap, verify on (BLAKE3) | 334.7 ms | 1.60 GB/s |
-| `np.load` (`.npz`) | 356.1 ms | 1.51 GB/s |
+| Load                                     | Time     | Throughput |
+| ---------------------------------------- | -------- | ---------- |
+| Deepity file, mmap, verify off           | 101.6 ms | 5.28 GB/s  |
+| `deepity.read_tensors`, mmap, verify off | 115.1 ms | 4.66 GB/s  |
+| `safetensors.numpy.load_file`            | 189.2 ms | 2.84 GB/s  |
+| `deepity.read_tensors`, copy, verify off | 201.2 ms | 2.67 GB/s  |
+| Deepity file, mmap, verify on (BLAKE3)   | 334.7 ms | 1.60 GB/s  |
+| `np.load` (`.npz`)                       | 356.1 ms | 1.51 GB/s  |
 
 Memory mapping loads about 1.7x faster than stock safetensors. Verifying the BLAKE3 hash adds about 230 ms here, so skip it for trusted local files when load time matters.
 
@@ -261,35 +261,35 @@ Throughput in millions of elements/second; speedup = Deepity ÷ naive; raw outpu
 
 **Tanh**
 
-| Size | 256 | 512 | 784 | 16,384 | 131,072 |
-|---|---|---|---|---|---|
-| Deepity (SIMD) | 303.6 | 394.8 | 460.7 | 559.8 | 3044.0 |
-| `std::tanh` (naive) | 223.7 | 243.2 | 250.8 | 258.6 | 261.2 |
-| Speedup | **1.36x** | **1.62x** | **1.84x** | **2.16x** | **11.66x** |
+| Size                | 256       | 512       | 784       | 16,384    | 131,072    |
+| ------------------- | --------- | --------- | --------- | --------- | ---------- |
+| Deepity (SIMD)      | 303.6     | 394.8     | 460.7     | 559.8     | 3044.0     |
+| `std::tanh` (naive) | 223.7     | 243.2     | 250.8     | 258.6     | 261.2      |
+| Speedup             | **1.36x** | **1.62x** | **1.84x** | **2.16x** | **11.66x** |
 
 **Sigmoid**
 
-| Size | 256 | 512 | 784 | 16,384 | 131,072 |
-|---|---|---|---|---|---|
-| Deepity (SIMD) | 892.8 | 1279.6 | 1421.4 | 1989.7 | 2091.5 |
-| naive (`1/(1+exp(-x))`) | 358.1 | 416.9 | 457.3 | 505.2 | 506.2 |
-| Speedup | **2.49x** | **3.07x** | **3.11x** | **3.94x** | **4.13x** |
+| Size                    | 256       | 512       | 784       | 16,384    | 131,072   |
+| ----------------------- | --------- | --------- | --------- | --------- | --------- |
+| Deepity (SIMD)          | 892.8     | 1279.6    | 1421.4    | 1989.7    | 2091.5    |
+| naive (`1/(1+exp(-x))`) | 358.1     | 416.9     | 457.3     | 505.2     | 506.2     |
+| Speedup                 | **2.49x** | **3.07x** | **3.11x** | **3.94x** | **4.13x** |
 
 **ReLU**
 
-| Size | 256 | 512 | 784 | 16,384 | 131,072 |
-|---|---|---|---|---|---|
-| Deepity (SIMD) | 1323.5 | 2643.1 | 4031.7 | 18520.3 | 16724.8 |
+| Size               | 256    | 512    | 784    | 16,384  | 131,072 |
+| ------------------ | ------ | ------ | ------ | ------- | ------- |
+| Deepity (SIMD)     | 1323.5 | 2643.1 | 4031.7 | 18520.3 | 16724.8 |
 | naive (`max(0,x)`) | 1504.4 | 2917.8 | 4102.4 | 19042.4 | 16681.0 |
-| Speedup | 0.88x | 0.91x | 0.98x | 0.97x | 1.00x |
+| Speedup            | 0.88x  | 0.91x  | 0.98x  | 0.97x   | 1.00x   |
 
 **GELU**
 
-| Size | 256 | 512 | 784 | 16,384 | 131,072 |
-|---|---|---|---|---|---|
-| Deepity (SIMD) | 357.2 | 416.6 | 431.5 | 462.3 | 456.4 |
-| naive (erf-based) | 153.4 | 162.6 | 169.6 | 179.7 | 166.1 |
-| Speedup | **2.33x** | **2.56x** | **2.54x** | **2.57x** | **2.75x** |
+| Size              | 256       | 512       | 784       | 16,384    | 131,072   |
+| ----------------- | --------- | --------- | --------- | --------- | --------- |
+| Deepity (SIMD)    | 357.2     | 416.6     | 431.5     | 462.3     | 456.4     |
+| naive (erf-based) | 153.4     | 162.6     | 169.6     | 179.7     | 166.1     |
+| Speedup           | **2.33x** | **2.56x** | **2.54x** | **2.57x** | **2.75x** |
 
 Tanh, Sigmoid and GELU win at every tested size, with the margin generally growing with size. Tanh's jump at the largest size (131,072) is because `Tanh.h`'s settling loop also crosses an OpenMP threshold (`n > 16384`) at that size, adding multi-core parallelism on top of SIMD width. ReLU sits at 0.88x–1.00x, essentially tied with the naive loop. That's expected: `relu(x) = max(0, x)` is one comparison with no multiply, so it's limited by memory bandwidth rather than compute, and the compiler's own auto-vectorization of a one-line loop already reaches the same ceiling.
 

@@ -1,3 +1,4 @@
+#include <deepity/utils/RandomizeDistribution.h>
 #include <deepity/networks/DirectKPPCNetwork.h>
 #include <iostream>
 #include <pmmintrin.h>
@@ -31,6 +32,7 @@ void DirectKPPCNetwork::AddLayer(size_t size, size_t nextSize, size_t terminalSi
 
 void DirectKPPCNetwork::RandomizeWeights(std::mt19937& rng, const char* distribution)
 {
+  ValidateDistribution(distribution);
   for (auto& l : layers)
     l->RandomizeWeights(rng, distribution);
 }
@@ -346,7 +348,7 @@ void DirectKPPCNetwork::RefreshPaddedTerminalE() noexcept
   backend->Copy2D(flatTerminalEPadded, PS, terminalE, TS, (size_t)batchSize, TS);
 }
 
-void DirectKPPCNetwork::ProjectForward() noexcept
+void DirectKPPCNetwork::ProjectForward()
 {
   auto pair = [&](size_t i)
   {
@@ -606,6 +608,9 @@ std::vector<float> DirectKPPCNetwork::Predict(const std::vector<float>& x, int i
 {
   ResetState();
   Clamp(x);
+  // ProjectForward() leaves every error at exactly zero, so settling changes nothing. With
+  // cross-entropy it also stops the terminal drifting from logits toward probabilities.
+  inferenceSteps = 0;
 
   // Pure forward/settling work, reading only the buffers Clamp() just
   // filled -- no DirectFeedbackUpdate(), no UpdateWeights(), no

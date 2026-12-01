@@ -3,11 +3,15 @@
 #include <nanobind/nanobind.h>
 #include <nanobind/ndarray.h>
 
+#include <algorithm>
+#include <cctype>
 #include <cstring>
 #include <initializer_list>
+#include <stdexcept>
 #include <string>
 
 #include <deepity/utils/ActivationType.h>
+#include <deepity/utils/AdamOptimizer.h>
 
 /**
  * @file BindingHelpers.h
@@ -118,3 +122,37 @@ Deep::ActivationType resolveActEnum(const std::string& act)
 }
 
 } // namespace
+
+/// @brief Parses "SGD", "ADAM" or "ADAMW" (any case) into an OptimizerType.
+/// @throws std::invalid_argument (a Python ValueError) for anything else, so a typo like "adamww"
+/// can't silently train with SGD.
+inline Deep::OptimizerType ParseOptimizer(const std::string& name)
+{
+  std::string upper = name;
+  std::transform(upper.begin(), upper.end(), upper.begin(),
+                 [](unsigned char c) { return (char)std::toupper(c); });
+  if (upper == "SGD")
+    return Deep::OptimizerType::SGD;
+  if (upper == "ADAM")
+    return Deep::OptimizerType::ADAM;
+  if (upper == "ADAMW")
+    return Deep::OptimizerType::ADAMW;
+  throw std::invalid_argument("Unrecognized optimizer \"" + name +
+                              "\". Use \"SGD\", \"ADAM\" or \"ADAMW\".");
+}
+
+/// @brief Throws std::invalid_argument unless `got` equals `expected`, naming the argument, so a
+/// wrongly shaped batch can't be silently truncated or zero-padded by ClampState().
+inline void RequireBatchSize(const char* arg, size_t got, size_t expected)
+{
+  if (got != expected)
+    throw std::invalid_argument(std::string(arg) + " has " + std::to_string(got) +
+                                " values but the network expects " + std::to_string(expected) +
+                                " (batch_size x features).");
+}
+
+/// @brief RequireBatchSize() for a layer's own batch_size x input_size.
+template <typename Layer> void RequireLayerSize(const char* arg, size_t got, const Layer& layer)
+{
+  RequireBatchSize(arg, got, (size_t)layer.GetBatchSize() * layer.GetInputSize());
+}

@@ -1,3 +1,4 @@
+#include <deepity/utils/RandomizeDistribution.h>
 #include <deepity/backend/Backend.h>
 #include <deepity/networks/SimpleConvPCNetwork.h>
 #include <iostream>
@@ -81,8 +82,9 @@ void SimpleConvPCNetwork::Compile()
 #endif
 }
 
-void SimpleConvPCNetwork::RandomizeWeights(std::mt19937& rng, const char* distribution) noexcept
+void SimpleConvPCNetwork::RandomizeWeights(std::mt19937& rng, const char* distribution)
 {
+  ValidateDistribution(distribution);
   for (auto& l : layers)
     l->RandomizeWeights(rng, distribution);
 }
@@ -253,7 +255,7 @@ std::vector<float> SimpleConvPCNetwork::Predict(const std::vector<float>& x, int
   return result;
 }
 
-void SimpleConvPCNetwork::ProjectForward() noexcept
+void SimpleConvPCNetwork::ProjectForward()
 {
   for (size_t i = 0; i + 1 < layers.size(); ++i)
   {
@@ -355,6 +357,8 @@ std::vector<float> SimpleConvPCNetwork::PredictWithProjection(const std::vector<
 {
   ResetState();
   Clamp(x);
+  // ProjectForward() leaves every error at exactly zero, so settling changes nothing.
+  inferenceSteps = 0;
 
   auto settleAndProject = [&]()
   {

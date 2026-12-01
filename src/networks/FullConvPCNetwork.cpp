@@ -1,3 +1,4 @@
+#include <deepity/utils/RandomizeDistribution.h>
 #include <cmath>
 #include <deepity/networks/FullConvPCNetwork.h>
 #include <deepity/utils/ModelIO.h>
@@ -56,6 +57,7 @@ void FullConvPCNetwork::AddLayer(int inChannels, int outChannels, int inHeight, 
 
 void FullConvPCNetwork::RandomizeWeights(std::mt19937& rng, const char* distribution)
 {
+  ValidateDistribution(distribution);
   for (auto& l : layers)
     l->RandomizeWeights(rng, distribution);
 }
@@ -71,7 +73,7 @@ void FullConvPCNetwork::Clamp(const std::vector<float>& input)
   layers.front()->ClampState(input);
 }
 
-void FullConvPCNetwork::ProjectForward() noexcept
+void FullConvPCNetwork::ProjectForward()
 {
   for (size_t i = 0; i + 1 < layers.size(); ++i)
   {
@@ -138,7 +140,7 @@ void FullConvPCNetwork::EPCStep() noexcept
 
   const float* adjointAbove = GetTerminalLayer()->GetErrors();
   bool firstHop = true;
-  for (size_t i = layers.size() - 2; i >= 1; --i)
+  for (int i = (int)layers.size() - 2; i >= 1; --i)
   {
     layers[i]->ComputeAdjoint(adjointAbove, firstHop ? -1.0f : 1.0f);
     firstHop = false;
@@ -376,6 +378,8 @@ std::vector<float> FullConvPCNetwork::Predict(const std::vector<float>& x, int i
 {
   ResetState();
   Clamp(x);
+  // ProjectForward() leaves every error at exactly zero, so settling changes nothing.
+  inferenceSteps = 0;
 
   FullConvPCLayer* terminal = GetTerminalLayer();
 
@@ -389,7 +393,7 @@ std::vector<float> FullConvPCNetwork::Predict(const std::vector<float>& x, int i
       else
         Step();
     }
-    if (terminal->GetCrossEntropy())
+    if (inferenceSteps > 0 && terminal->GetCrossEntropy())
     {
       FullConvPCLayer* below = layers[layers.size() - 2].get();
       below->ComputeMuOnly();

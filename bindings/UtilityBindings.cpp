@@ -190,6 +190,7 @@ nb::dict ReadTensors(const std::string& path, bool verifyHash, bool mmap)
 void RandomizeHelper(FloatArray x, std::optional<uint32_t> seed, const std::string& distribution,
                      const std::string& device)
 {
+  Deep::ValidateDistribution(distribution.c_str());
   uint32_t backendSeed = seed.has_value() ? seed.value() : std::random_device{}();
   Deep::DeviceType dt = (device == "cuda" || device == "gpu") ? Deep::DeviceType::DEVICE_GPU
                                                                : Deep::DeviceType::DEVICE_CPU;

@@ -1,4 +1,5 @@
 #pragma once
+#include <deepity/utils/RandomizeDistribution.h>
 #include <algorithm>
 #include <cmath>
 #include <deepity/backend/BackendT.h>
@@ -75,6 +76,7 @@ public:
 
   void RandomizeWeights(std::mt19937& rng, const char* distribution = "normal")
   {
+    ValidateDistribution(distribution);
     for (auto& l : layers)
       l->RandomizeWeights(rng, distribution);
   }
@@ -88,7 +90,7 @@ public:
     layers.front()->ClampState(input);
   }
 
-  void ProjectForward() noexcept
+  void ProjectForward()
   {
     for (size_t i = 0; i + 1 < layers.size(); ++i)
     {
@@ -145,7 +147,7 @@ public:
 
     const T* adjointAbove = GetTerminalLayer()->GetErrors();
     bool firstHop = true;
-    for (size_t i = layers.size() - 2; i >= 1; --i)
+    for (int i = (int)layers.size() - 2; i >= 1; --i)
     {
       layers[i]->ComputeAdjoint(adjointAbove, firstHop ? AccumT(-1) : AccumT(1));
       firstHop = false;
@@ -311,6 +313,8 @@ public:
   {
     ResetState();
     Clamp(x);
+    // ProjectForward() leaves every error at exactly zero, so settling changes nothing.
+    inferenceSteps = 0;
 
     FullConvPCLayerT<T, AccumT>* terminal = GetTerminalLayer();
 
@@ -322,7 +326,7 @@ public:
       else
         Step();
     }
-    if (terminal->GetCrossEntropy())
+    if (inferenceSteps > 0 && terminal->GetCrossEntropy())
     {
       FullConvPCLayerT<T, AccumT>* below = layers[layers.size() - 2].get();
       below->ComputeMuOnly();

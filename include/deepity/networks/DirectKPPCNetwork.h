@@ -94,7 +94,7 @@ public:
   /// @brief Seeds every hidden layer's z from a genuine forward
   /// pass through current weights. Assumes layers[0] is already
   /// clamped.
-  void ProjectForward() noexcept;
+  void ProjectForward();
 
   /// @brief Phase 0's final step: computes the terminal layer's
   /// error alone, producing a real, non-zero epsilon_L. Call
@@ -151,6 +151,12 @@ public:
   {
     for (auto& layer : layers)
       layer->SetPsiDecay(decay);
+  }
+
+  /// @brief Uses softmax cross-entropy error on the terminal layer only. Off by default.
+  void SetUseCrossEntropy(bool enabled) noexcept
+  {
+    GetTerminalLayer()->SetCrossEntropy(enabled);
   }
 
   /// @brief Returns the network's terminal (final) layer.
