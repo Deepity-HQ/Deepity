@@ -571,8 +571,9 @@ class FullPCN:
         X: InputArray,
         inference_steps: Optional[int] = None,
     ) -> npt.NDArray[np.float32]:
-        """Run inference on `X`, settling for `inference_steps` iterations (default: the model's
-        `default_inference_steps`, which a loaded model file sets).
+        """Run inference on `X` (default steps: the model's `default_inference_steps`, which a
+        loaded model file sets). Without bPC this is one forward pass and `inference_steps` has
+        no effect, because the forward projection leaves every error at zero.
         @return The terminal layer's beliefs."""
         self._require_configured()
 

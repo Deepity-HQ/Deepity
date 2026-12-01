@@ -46,12 +46,9 @@ template <typename T, typename AccumT>
 void FullPCLayerT<T, AccumT>::SetLearningRate(AccumT learningRate) noexcept
 {
   lr = learningRate;
-  // Direct write, not backend->CopyFromHost(): lr_device is AccumT*,
-  // and CopyFromHost() takes T* -- see BindLearningRateStateT's own
-  // doc comment on why these host-resident AccumT scratch writes go
-  // around the backend rather than through it (valid today since
-  // every templated backend is host-resident; see that comment for
-  // the CUDA caveat).
+  // Direct write, not backend->CopyFromHost(): lr_device is AccumT* and CopyFromHost() takes T*.
+  // Valid because every templated backend is host-resident today (see
+  // BindLearningRateStateT's comment for the CUDA caveat).
   lr_device = lr;
 }
 
@@ -141,13 +138,9 @@ void FullPCLayerT<T, AccumT>::BindMemory(ArenaT& arena)
 template <typename T, typename AccumT>
 size_t FullPCLayerT<T, AccumT>::GetRequiredElements() const noexcept
 {
-  // Padding granularity in *elements*, not a hardcoded 16: Allocate()
-  // below rounds every call up to a 64-BYTE boundary regardless of T,
-  // so the element-count padding this must match is 64/sizeof(T) --
-  // 16 for float, 8 for double, 64 for a 1-byte T like Fp4E2M1Value.
-  // Getting this wrong undercounts the arena's real consumption for
-  // any T smaller than 4 bytes and throws "capacity exceeded" at
-  // runtime despite this function's own total looking sufficient.
+  // Padding granularity in elements, not a hardcoded 16: Allocate() rounds every call up to 64
+  // BYTES, so the count must be 64/sizeof(T) (16 float, 8 double, 64 for a 1-byte T). Too small
+  // undercounts for T under 4 bytes and throws "capacity exceeded" at runtime.
   constexpr size_t kAlignElems = (64 + sizeof(T) - 1) / sizeof(T);
   auto pad16 = [](size_t n) { return (n + kAlignElems - 1) & ~(kAlignElems - 1); };
 
@@ -480,10 +473,9 @@ template <typename T, typename AccumT> void FullPCLayerT<T, AccumT>::UpdateWeigh
   backend->MultiplyIntoAccum(feedbackError.data(), e_above, derivScratch.data(), Nout);
   const AccumT* local_grad = feedbackError.data();
 
-  // local_grad's own per-batch-element reduction into grad_b: pure
-  // AccumT->AccumT, no decode needed (unlike SumRows()/SumRowsAccum(),
-  // which both still expect a T* src for every other caller), so this
-  // is inlined here rather than adding a third backend method for it.
+  // local_grad's per-batch reduction into grad_b: AccumT to AccumT, no decode needed (SumRows()
+  // and SumRowsAccum() expect a T* src), so it is inlined here rather than adding a third
+  // backend method.
   auto sumRowsIntoGradB = [&]()
   {
     std::fill(grad_b.begin(), grad_b.begin() + nextSize, AccumT(0));
@@ -499,17 +491,9 @@ template <typename T, typename AccumT> void FullPCLayerT<T, AccumT>::UpdateWeigh
     if (lmbda > AccumT(0))
       backend->Scale(W, (size_t)nextSize * size, AccumT(1) - lmbda);
 
-    // Computed into grad_W/grad_b (this layer's own Adam accumulator
-    // buffers, unused by SGD otherwise and free as scratch here) and
-    // then applied via AxpyIntoFromAccum, rather than a single blended
-    // MatMul() straight into W: local_grad is AccumT now (see this
-    // method's own comment above on derivScratch/feedbackError), and a
-    // GEMM that blends an AccumT operand directly into an existing T*
-    // accumulator (beta != 0) is a shape MatMulAccumMixed() doesn't
-    // support -- see its own doc comment, it only ever writes a fresh
-    // AccumT* C. This costs nothing extra: the subsequent
-    // AxpyIntoFromAccum() is the one and only re-quantization into W/b,
-    // same as ADAM's AdamStep() below.
+    // Computed into grad_W/grad_b (Adam's buffers, free as scratch under SGD), then applied with
+    // AxpyIntoFromAccum: MatMulAccumMixed() cannot blend an AccumT operand into an existing T*
+    // (beta != 0). That one call is also the only re-quantization into W/b, same as AdamStep().
     backend->MatMulAccumMixed(
         /*transA=*/true,
         /*transB=*/false,
@@ -785,20 +769,15 @@ template <typename T, typename AccumT> void FullPCLayerT<T, AccumT>::DirectFeedb
       proj[i] *= derivScratch[i];
   }
 
-  // This injection has no optimizer of its own -- it's a raw accumulate
-  // into W, not a gradient AdamWStep() decays. Without its own
-  // lr-independent decay (same `1-lmbda` convention as UpdateWeights()'s
-  // SGD branch, not AdamWStep()'s `lr*lmbda`, far too weak at this
-  // `lr`'s scale to ever bound it), it drifts unboundedly over enough
-  // steps regardless of how small `fl` is -- only gated on fl!=0 so
-  // DKP-off behavior (fl=0) never changes.
+  // No optimizer decays this raw accumulate, so it gets its own 1-lmbda decay or W drifts without
+  // bound; gated on fl != 0 so DKP-off is unchanged. Under SGD this stacks with UpdateWeights()'s
+  // decay, so W decays twice per batch (tested on the float layer: no harm).
   if (lmbda > AccumT(0) && fl != AccumT(0))
     backend->Scale(W, (size_t)nextSize * size, AccumT(1) - lmbda);
 
-  // Same grad_W-as-scratch + AxpyIntoFromAccum restructuring as
-  // UpdateWeights()'s SGD branch, and for the same reason: proj is
-  // AccumT now, and blending it directly into W via a single GEMM
-  // (beta != 0) isn't a shape MatMulAccumMixed() supports.
+  // Same grad_W-as-scratch + AxpyIntoFromAccum restructuring as UpdateWeights()'s SGD branch:
+  // proj is AccumT, and MatMulAccumMixed() cannot blend it into W with a single GEMM
+  // (beta != 0).
   backend->MatMulAccumMixed(
       /*transA=*/true,
       /*transB=*/false,
@@ -840,12 +819,9 @@ void FullPCLayerT<T, AccumT>::ComputeAdjoint(const T* adjointAbove,
   backend->ActivationDerivativeIntoAccum(dType, derivScratch.data(), preact, Nout);
   backend->MultiplyIntoAccum(feedbackError.data(), adjointAbove, derivScratch.data(), Nout);
 
-  // adjoint stays T* (ePC's own precision is a known, deliberately
-  // deferred gap -- see this class's own comment on the `v`/`adjoint`
-  // members), so the AccumT result lands in feedbackScratch (free here:
-  // ComputeAdjoint() only runs from EPCStep(), never alongside
-  // UpdateState()'s own use of this same buffer within one settle
-  // step) and is re-encoded into adjoint afterward.
+  // adjoint stays T* (ePC precision is a known, deferred gap, see the `v`/`adjoint` members), so
+  // the AccumT result lands in feedbackScratch (free here: ComputeAdjoint() only runs from
+  // EPCStep(), never alongside UpdateState()) and is re-encoded into adjoint afterward.
   backend->MatMulAccumMixed(
       /*transA=*/false,
       /*transB=*/false,
@@ -922,10 +898,8 @@ template class FullPCLayerT<Fp4E2M1Value, float>;
 template void FullPCLayerT<Fp4E2M1Value, float>::BindMemory<MemoryArenaT<Fp4E2M1Value>>(
     MemoryArenaT<Fp4E2M1Value>& arena);
 
-// Same AccumT=float pairing for half precision -- see this plan's own
-// "optimizer state is a second, fixed, wider type" design note; a
-// float16 shadow accumulator would defeat the point of accumulating
-// wider than storage.
+// Same AccumT=float pairing for half precision: a float16 shadow accumulator would defeat the
+// point of accumulating wider than storage.
 template class FullPCLayerT<hwy::float16_t, float>;
 template void FullPCLayerT<hwy::float16_t, float>::BindMemory<MemoryArenaT<hwy::float16_t>>(
     MemoryArenaT<hwy::float16_t>& arena);
@@ -949,17 +923,9 @@ template void FullPCLayerT<float, float>::BindMemory<DeviceMemoryArenaT<float, f
 template void FullPCLayerT<double, double>::BindMemory<DeviceMemoryArenaT<double, double>>(
     DeviceMemoryArenaT<double, double>& arena);
 
-// FullPCNetworkT<T, AccumT>::Compile()'s GPU branch (see
-// FullPCNetworkT.h) calls BindMemory<DeviceMemoryArenaT<T, AccumT>>
-// unconditionally for every explicitly-instantiated T, including the
-// quantized types below -- even though CreateBackendT<T, AccumT>
-// (BackendT.h) throws std::runtime_error before any of these T's
-// Compile() ever reaches this call, since no CUDABackendT<T, AccumT>
-// exists yet for anything but float/double. These instantiations are
-// therefore genuinely dead code at runtime, but still need to LINK:
-// without them the quantized explicit instantiations below fail at
-// link time with "undefined symbol", not at the documented runtime
-// throw, the moment DEEPITY_USE_CUDA is turned on.
+// Compile()'s GPU branch instantiates BindMemory<DeviceMemoryArenaT<T, AccumT>> for every T,
+// though CreateBackendT throws first for all but float/double. These are dead at runtime but
+// must still LINK, or the quantized instantiations fail with "undefined symbol" under CUDA.
 template void FullPCLayerT<Fp4E2M1Value, float>::BindMemory<DeviceMemoryArenaT<Fp4E2M1Value, float>>(
     DeviceMemoryArenaT<Fp4E2M1Value, float>& arena);
 template void

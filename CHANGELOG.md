@@ -71,6 +71,8 @@ earlier history.
 
 ### Changed
 
+- `FullPCN.predict()` (and `FullPCNetwork` / `FullPCNetworkT::Predict()`) now skips its settling loop unless bPC is on. The forward projection leaves every error at exactly zero, so the loop never changed the output (checked bit for bit across plain, momentum, ePC, cross-entropy, residual and muPC); `inference_steps` now has no effect in those modes and prediction costs one forward pass. Other network types are unchanged.
+
 - `deepity.load` and `deepity.resume` skip the initial weight randomization that the load overwrites, about halving the load time of a large model. A file without the training-only tensors still randomizes them.
 
 - `ModelIO::Save()` now writes a validated, aligned safetensors file atomically (temp file plus rename) with a BLAKE3 content hash (`deepity.content_blake3`), `deepity.format_version` and `deepity.kind` metadata, and tensor names `layers.{i}.weight|bias|psi`. `ModelIO::Load()` verifies the file (header limits, offsets, dtypes, hash) before reading, throws `SafeTensorsError` on a corrupt file, and still reads 0.1.0a8 and earlier files (`layer_{i}.W|b|Psi`).

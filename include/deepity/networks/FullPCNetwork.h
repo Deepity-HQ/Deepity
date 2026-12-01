@@ -201,8 +201,9 @@ public:
   float TrainStepDevice(const float* xDevice, size_t xN, const float* yDevice, size_t yN,
                         int inferenceSteps = 1);
 
-  /// @brief Forward prediction: clamp input, settle with no DFA
-  /// perturbation and no target clamped, read the terminal's beliefs.
+  /// @brief Forward prediction: clamp input, no target clamped, read the terminal's beliefs.
+  /// The forward projection leaves every error at zero, so `inferenceSteps` has no effect here
+  /// and prediction is one forward pass.
   std::vector<float> Predict(const std::vector<float>& x, int inferenceSteps);
   /// @brief Same as Predict(), but xDevice is already a pointer on this
   /// network's own backend device. For GPU interop only -- see

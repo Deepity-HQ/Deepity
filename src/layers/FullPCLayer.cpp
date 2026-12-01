@@ -168,10 +168,8 @@ void FullPCLayer::RandomizeWeights(std::mt19937& seedGenerator, const char* dist
   size_t Wsz = size * nextSize;
   size_t Psisz = terminalSize * size;
 
-  // muPC's b_l = 1 (unit variance, Table 1): `a` alone carries the
-  // width/depth scaling, so W's own init shouldn't ALSO be fan-scaled.
-  // Psi is Deepity's own direct-feedback addition, outside the muPC
-  // paper's scope, so it keeps the fan-scaled init unconditionally.
+  // muPC's b_l = 1 (Table 1): `a` carries the width/depth scaling, so W's init is not also
+  // fan-scaled. Psi is Deepity's own addition, outside the paper, so it always keeps fan scaling.
   float limit = useMuPCInit ? 1.0f : std::sqrt(2.0f / (size + nextSize));
   float limPsi = std::sqrt(2.0f / (size + terminalSize));
 
@@ -277,18 +275,13 @@ void FullPCLayer::ComputeMuOnly() noexcept
 
   backend->AddBiasBroadcast(mu, b, batchSize, nextSize);
 
-  // Snapshotted BEFORE Activation() overwrites mu in place, same
-  // reasoning as SimplePCLayer/SimpleConvPCLayer's own preact. The
-  // residual add below happens AFTER activation, so it's deliberately
-  // NOT part of this snapshot.
+  // Snapshotted BEFORE Activation() overwrites mu in place. The residual add below is AFTER
+  // activation, so it is deliberately not part of this snapshot.
   backend->Copy(preact, mu, Nout);
   backend->Activation(activationType, mu, Nout);
 
-  // Residual (forward): mu += z (raw, un-activated, the skip bypasses
-  // the nonlinearity entirely, matching muPC's "1-skip" formulation).
-  // Requires size == nextSize; not checked here (checked once at
-  // network Compile() time when SetResidual() is called with full
-  // shape info available).
+  // Residual (forward): mu += z, raw and un-activated (muPC's "1-skip"). Needs size == nextSize,
+  // which network Compile() checks once when SetResidual() is called.
   if (useResidual)
     backend->AxpyInto(mu, z, Nout, 1.0f);
 
@@ -307,13 +300,9 @@ void FullPCLayer::UpdateState() noexcept
   if (isClamped)
     return;
 
-  // No separate branch needed: CalculateState() already wrote the
-  // cross-entropy-flavored e = z - softmax(layerBelow->mu) here when
-  // useCrossEntropy is on, and the settling logic below only ever reads
-  // e, never how it was computed. This used to early-return here
-  // because the only caller (the terminal layer) was always clamped
-  // anyway; a non-clamped cross-entropy layer (e.g. attention weights)
-  // needs this to actually settle instead of freezing.
+  // No separate cross-entropy branch: CalculateState() already wrote e = z - softmax(mu below),
+  // and the settling below only reads e. A non-clamped cross-entropy layer (e.g. attention
+  // weights) needs this to settle instead of freezing.
   if (layerAbove != nullptr && nextSize > 0)
   {
     const float* e_above = layerAbove->GetErrors();
@@ -328,11 +317,9 @@ void FullPCLayer::UpdateState() noexcept
     {
       size_t Nout = (size_t)batchSize * nextSize;
 
-      // The derivative applies at the source (mu=phi(a*W@z+b)'s own
-      // nonlinearity), to e_above, before projecting it through W --
-      // not after, and not via f'(z). Computed into derivScratch,
-      // never into mu itself -- see derivScratch's own doc comment
-      // for why.
+      // The derivative applies at the source (mu = phi(a*W@z+b)): to e_above, before projecting
+      // through W, not via f'(z). It goes into derivScratch, never mu itself (see derivScratch's
+      // doc comment).
       ActivationType dType = ToDerivativeType(activationType);
       backend->ActivationDerivativeInto(dType, derivScratch, preact, Nout);
       backend->MultiplyInto(feedbackError, e_above, derivScratch, Nout);
@@ -354,10 +341,9 @@ void FullPCLayer::UpdateState() noexcept
 
       if (useMomentum)
       {
-        // v = beta*v + (1-beta)*(feedbackScratch - e); z += ir*v.
-        // Same formula FusedStateUpdateMomentum() documents, just
-        // without ITS inline f'(z)-at-destination multiply, already
-        // folded into feedbackScratch above instead.
+        // v = beta*v + (1-beta)*(feedbackScratch - e); z += ir*v. Same as
+        // FusedStateUpdateMomentum() but without its inline f'(z) multiply, which is already
+        // folded into feedbackScratch.
         backend->AxpyInto(feedbackScratch, e, N, -1.0f);
         backend->Scale(v, N, momentumBeta);
         backend->AxpyInto(v, feedbackScratch, N, 1.0f - momentumBeta);
@@ -536,11 +522,9 @@ void FullPCLayer::DirectFeedbackUpdate() noexcept
       proj,
       (int)nextSize);
 
-  // The derivative applies at the source (mu's own nonlinearity),
-  // same convention as UpdateWeights()'s real gradient -- keeps this
-  // DFA approximation structurally consistent with it, even though
-  // Psi/proj are never exact (see tDirectKPVerify.cpp's file header,
-  // same reasoning here).
+  // The derivative applies at the source (mu's own nonlinearity), the same convention as
+  // UpdateWeights()'s real gradient, so this DFA approximation stays structurally consistent
+  // with it. Psi/proj are never exact (see tDirectKPVerify.cpp's file header).
   {
     size_t Nout = (size_t)batchSize * nextSize;
     ActivationType dType = ToDerivativeType(activationType);
@@ -548,13 +532,9 @@ void FullPCLayer::DirectFeedbackUpdate() noexcept
     backend->MultiplyInto(proj, proj, derivScratch, Nout);
   }
 
-  // This injection has no optimizer of its own -- it's a raw GEMM
-  // accumulate into W, not a gradient AdamWStep() decays. Without its
-  // own lr-independent decay (same `1-lmbda` convention as the SGD
-  // branch of UpdateWeights(), not AdamWStep()'s `lr*lmbda`, far too
-  // weak at this `lr`'s scale to ever bound it), it drifts unboundedly
-  // over enough steps regardless of how small `fl` is -- only gated on
-  // fl!=0 so DKP-off behavior (fl=0) never changes.
+  // No optimizer decays this raw GEMM accumulate, so it gets its own 1-lmbda decay or W drifts
+  // without bound; gated on fl != 0 so DKP-off is unchanged. Under SGD this stacks with
+  // UpdateWeights()'s decay, so W decays twice per batch (tested: no harm).
   if (lmbda > 0.0f && fl != 0.0f)
     backend->Scale(W, (size_t)nextSize * size, 1.0f - lmbda);
 
@@ -592,13 +572,9 @@ void FullPCLayer::ComputeAdjoint(const float* adjointAbove, float adjointAboveSc
   const size_t N = batchSize * size;
   const size_t Nout = batchSize * nextSize;
 
-  // The derivative applies at the source (mu=phi(a*W@z+b)'s own
-  // nonlinearity), to adjointAbove, before projecting it through W --
-  // not after, and not via f'(z). Same feedback-signal shape
-  // UpdateState() already uses, but the result is materialized into
-  // `adjoint` (not applied inline) so the layer below can read it as
-  // ITS incoming signal -- the "global via AD" chain, one hop at a
-  // time, rather than a one-hop local message.
+  // The derivative applies at the source: to adjointAbove, before projecting through W, not via
+  // f'(z). Unlike UpdateState() the result is stored in `adjoint` so the layer below can read it
+  // as its incoming signal (the "global via AD" chain, not a one-hop message).
   ActivationType dType = ToDerivativeType(activationType);
   backend->ActivationDerivativeInto(dType, derivScratch, preact, Nout);
   backend->MultiplyInto(feedbackError, adjointAbove, derivScratch, Nout);
@@ -618,15 +594,9 @@ void FullPCLayer::ComputeAdjoint(const float* adjointAbove, float adjointAboveSc
       adjoint,
       (int)size);
 
-  // Residual (forward): mu += z, UN-activated, bypassing phi' entirely,
-  // see ComputeMuOnly()'s own comment. Its Jacobian contributes an extra
-  // +I term to d(mu)/dz, so the adjoint needs an extra
-  // +adjointAboveScale*adjointAbove on top of the W-path above (no `a`
-  // factor: the residual add in ComputeMuOnly() has coefficient 1.0, not
-  // `a`, matching UpdateState()'s own un-scaled `AxpyInto(z, e_above, N,
-  // ir)` residual term for the one-hop settling path). Requires
-  // nextSize == size, already guaranteed wherever SetResidual(true) is
-  // actually set (checked once at network Compile() time).
+  // Residual (forward): mu += z, un-activated (see ComputeMuOnly()), adds +I to d(mu)/dz, so add
+  // adjointAboveScale*adjointAbove to the W path. No `a` factor: the residual add has coefficient
+  // 1.0, matching UpdateState()'s residual term. Needs nextSize == size (checked at Compile()).
   if (useResidual)
     backend->AxpyInto(adjoint, adjointAbove, N, adjointAboveScale);
 }

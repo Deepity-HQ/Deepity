@@ -216,7 +216,8 @@ public:
     if (useBidirectional)
       for (auto& l : layers)
         l->CalculateState(false);
-    // Refreshes preact against the current z before computing gradients.
+    // Refreshes preact against the current z before computing gradients. The errors e are
+    // deliberately NOT refreshed (last settling step's; tested: no gain from 5 steps up, worse at 1).
     for (size_t i = 0; i + 1 < layers.size(); ++i)
       layers[i]->ComputeMuOnly();
     for (size_t i = 0; i + 1 < layers.size(); i++)
@@ -359,12 +360,15 @@ public:
     return finalEnergy;
   }
 
-  /// @brief Forward prediction: clamp input, settle with no DFA
-  /// perturbation and no target clamped, read the terminal's beliefs.
+  /// @brief Forward prediction: clamp input, no target clamped, read the terminal's beliefs.
+  /// The forward projection leaves every error at zero, so settling changes nothing and is
+  /// skipped, except with bPC, whose generative term leaves nonzero errors.
   std::vector<T> Predict(const std::vector<T>& x, int inferenceSteps)
   {
     BeginBatch();
     Clamp(x);
+    if (!useBidirectional)
+      inferenceSteps = 0;
 
     auto settleStep = [this]()
     {
@@ -381,7 +385,7 @@ public:
       ProjectForward();
       for (int t = 0; t < inferenceSteps; t++)
         settleStep();
-      if (terminal->GetCrossEntropy())
+      if (inferenceSteps > 0 && terminal->GetCrossEntropy())
       {
         FullPCLayerT<T, AccumT>* below = layers[layers.size() - 2].get();
         below->ComputeMuOnly();
