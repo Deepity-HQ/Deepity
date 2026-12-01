@@ -140,7 +140,7 @@ void FullConvPCNetwork::EPCStep() noexcept
 
   const float* adjointAbove = GetTerminalLayer()->GetErrors();
   bool firstHop = true;
-  for (size_t i = layers.size() - 2; i >= 1; --i)
+  for (int i = (int)layers.size() - 2; i >= 1; --i)
   {
     layers[i]->ComputeAdjoint(adjointAbove, firstHop ? -1.0f : 1.0f);
     firstHop = false;
