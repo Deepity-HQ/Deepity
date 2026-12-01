@@ -688,6 +688,11 @@ void FullPCLayerT<T, AccumT>::AccumulateDownFeedback(AccumT* dst, AccumT beta) n
 
 template <typename T, typename AccumT> void FullPCLayerT<T, AccumT>::UpdateDownWeights() noexcept
 {
+  if (layerAbove == nullptr || nextSize == 0)
+    return;
+
+  // Unlike W, Wd carries no muPC scale `a`: the paper defines no generative direction, so it is
+  // left unscaled on purpose (see ComputeDownMu(), which matches).
   const size_t wdSize = size * nextSize;
   const T* zAbove = layerAbove->GetBeliefs();
 
