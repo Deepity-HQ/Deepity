@@ -35,14 +35,14 @@ FullPCLayer::FullPCLayer(size_t size, size_t nextSize, size_t terminalSize, size
   BindMemory(*localArena);
 }
 
-void FullPCLayer::SetLearningRate(float learningRate) noexcept
+void FullPCLayer::SetLearningRate(float learningRate)
 {
   lr = learningRate;
   if (lr_device)
     backend->CopyFromHost(lr_device, &lr, 1);
 }
 
-void FullPCLayer::SetFeedbackRate(float feedbackRate) noexcept
+void FullPCLayer::SetFeedbackRate(float feedbackRate)
 {
   fl = feedbackRate;
   if (fl_device)
@@ -52,7 +52,7 @@ void FullPCLayer::SetFeedbackRate(float feedbackRate) noexcept
   }
 }
 
-void FullPCLayer::SetMuPCScale(float muPCScale) noexcept
+void FullPCLayer::SetMuPCScale(float muPCScale)
 {
   a = muPCScale;
   if (fl_device)
@@ -115,7 +115,7 @@ template <typename ArenaT> void FullPCLayer::BindMemory(ArenaT& arena)
     BindLearningRateState(arena, backend.get(), t_device, lr_device, lr);
 
     BindAdamState(arena, backend.get(), direct_size, grad_Psi, m_Psi, v_Psi);
-    BindLearningRateState(arena, backend.get(), tPsi_device, fl_device, fl);
+    BindLearningRateState(arena, backend.get(), tPsi_device, fl_device, fl * a); // as the setters do
   }
 
   ReleaseLocalArenaIfForeign(localArena, arena);

@@ -140,13 +140,13 @@ public:
       layer->SetPsiOptimizer(o);
   }
   /// @brief Sets the learning rate (W) on every layer.
-  void SetLearningRate(float lr) noexcept
+  void SetLearningRate(float lr)
   {
     for (auto& layer : layers)
       layer->SetLearningRate(lr);
   }
   /// @brief Sets the feedback rate (Psi) on every layer.
-  void SetFeedbackRate(float fl) noexcept
+  void SetFeedbackRate(float fl)
   {
     for (auto& layer : layers)
       layer->SetFeedbackRate(fl);

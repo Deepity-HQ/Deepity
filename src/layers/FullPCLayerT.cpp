@@ -106,7 +106,7 @@ void FullPCLayerT<T, AccumT>::BindMemory(ArenaT& arena)
     BindLearningRateStateT(t_device, lr_device, lr);
 
     BindAdamStateT(direct_size, grad_Psi, m_Psi, v_Psi);
-    BindLearningRateStateT(tPsi_device, fl_device, fl);
+    BindLearningRateStateT(tPsi_device, fl_device, fl * a); // as SetFeedbackRate() does
   }
 
   if (useBidirectional)
