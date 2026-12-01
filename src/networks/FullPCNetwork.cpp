@@ -42,6 +42,12 @@ void FullPCNetwork::ResetState() noexcept
     l->ResetState();
 }
 
+void FullPCNetwork::BeginBatch() noexcept
+{
+  for (auto& l : layers)
+    useEPC ? l->ResetState() : l->ResetMomentum();
+}
+
 void FullPCNetwork::Clamp(const std::vector<float>& input)
 {
   layers.front()->ClampState(input);
@@ -150,7 +156,7 @@ void FullPCNetwork::UpdateWeights() noexcept
 float FullPCNetwork::TrainStep(const std::vector<float>& x, const std::vector<float>& y,
                                int inferenceSteps)
 {
-  ResetState();
+  BeginBatch();
   Clamp(x);
   GetTerminalLayer()->ClampState(y);
   return TrainStepSettle(inferenceSteps);
@@ -159,7 +165,7 @@ float FullPCNetwork::TrainStep(const std::vector<float>& x, const std::vector<fl
 float FullPCNetwork::TrainStepDevice(const float* xDevice, size_t xN, const float* yDevice,
                                      size_t yN, int inferenceSteps)
 {
-  ResetState();
+  BeginBatch();
   ClampDevice(xDevice, xN);
   GetTerminalLayer()->ClampStateDevice(yDevice, yN);
   return TrainStepSettle(inferenceSteps);
@@ -252,7 +258,7 @@ float FullPCNetwork::TrainStepSettle(int inferenceSteps)
 
 std::vector<float> FullPCNetwork::Predict(const std::vector<float>& x, int inferenceSteps)
 {
-  ResetState();
+  BeginBatch();
   Clamp(x);
   return PredictSettle(inferenceSteps);
 }
@@ -260,7 +266,7 @@ std::vector<float> FullPCNetwork::Predict(const std::vector<float>& x, int infer
 std::vector<float> FullPCNetwork::PredictDevice(const float* xDevice, size_t xN,
                                                 int inferenceSteps)
 {
-  ResetState();
+  BeginBatch();
   ClampDevice(xDevice, xN);
   return PredictSettle(inferenceSteps);
 }

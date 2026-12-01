@@ -314,6 +314,8 @@ public:
   void ClampState(const std::vector<T>& inputData) noexcept;
   void UnclampState() noexcept;
   void ResetState() noexcept;
+  /// @brief Zeroes only the momentum buffer, the one piece of state that would leak between batches.
+  void ResetMomentum() noexcept;
 
   bool IsClamped() const noexcept
   {

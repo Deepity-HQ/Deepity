@@ -902,6 +902,12 @@ template <typename T, typename AccumT> void FullPCLayerT<T, AccumT>::ResetState(
     backend->Zero(eDown, N);
 }
 
+template <typename T, typename AccumT> void FullPCLayerT<T, AccumT>::ResetMomentum() noexcept
+{
+  if (v)
+    backend->Zero(v, (size_t)batchSize * size);
+}
+
 template class FullPCLayerT<float, float>;
 template void FullPCLayerT<float, float>::BindMemory<MemoryArenaT<float>>(
     MemoryArenaT<float>& arena);

@@ -3,7 +3,6 @@
 #include "deepity/utils/LayerBindHelpers.h"
 #include "deepity/utils/Optimize.h"
 #include "deepity/utils/RandomizeDistribution.h"
-#include <cstring>
 
 namespace Deep
 {
@@ -195,8 +194,11 @@ std::map<std::string, Deep::TensorDescriptor> Deep::FullPCLayer::GetOptimizerSta
   if (nextSize == 0)
     return {};
   const std::vector<size_t> wShape{nextSize, size}, bShape{nextSize}, psiShape{size, terminalSize};
-  return {{"weight.m", {m_W, wShape}}, {"weight.v", {v_W, wShape}}, {"bias.m", {m_b, bShape}},
-          {"bias.v", {v_b, bShape}},   {"psi.m", {m_Psi, psiShape}},
+  return {{"weight.m", {m_W, wShape}},
+          {"weight.v", {v_W, wShape}},
+          {"bias.m", {m_b, bShape}},
+          {"bias.v", {v_b, bShape}},
+          {"psi.m", {m_Psi, psiShape}},
           {"psi.v", {v_Psi, psiShape}}};
 }
 
@@ -667,6 +669,12 @@ void FullPCLayer::ResetState() noexcept
   backend->Zero(e, N);
   if (v)
     backend->Zero(v, N);
+}
+
+void FullPCLayer::ResetMomentum() noexcept
+{
+  if (v)
+    backend->Zero(v, (size_t)batchSize * size);
 }
 
 template void FullPCLayer::BindMemory<MemoryArena>(MemoryArena& arena);

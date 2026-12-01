@@ -109,6 +109,15 @@ public:
       l->ResetState();
   }
 
+  /// @brief Prepares for a new batch. Clamping and ProjectForward() overwrite every belief before
+  /// it is read, so only momentum needs zeroing; ePC also reads the previous errors, so it gets
+  /// the full ResetState().
+  void BeginBatch() noexcept
+  {
+    for (auto& l : layers)
+      useEPC ? l->ResetState() : l->ResetMomentum();
+  }
+
   /// @brief Clamps the input to the first layer.
   void Clamp(const std::vector<T>& input)
   {
@@ -267,7 +276,7 @@ public:
   /// @return The final settling step's total energy, before weight updates.
   AccumT TrainStep(const std::vector<T>& x, const std::vector<T>& y, int inferenceSteps = 1)
   {
-    ResetState();
+    BeginBatch();
     Clamp(x);
     GetTerminalLayer()->ClampState(y);
 
@@ -354,7 +363,7 @@ public:
   /// perturbation and no target clamped, read the terminal's beliefs.
   std::vector<T> Predict(const std::vector<T>& x, int inferenceSteps)
   {
-    ResetState();
+    BeginBatch();
     Clamp(x);
 
     auto settleStep = [this]()

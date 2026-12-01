@@ -78,6 +78,10 @@ public:
   void RandomizeWeights(std::mt19937& rng, const char* distribution = "normal");
   /// @brief Resets each layer's state without touching learned weights.
   void ResetState() noexcept;
+  /// @brief Prepares for a new batch. Clamping and ProjectForward() overwrite every belief before
+  /// it is read, so only momentum needs zeroing; ePC also reads the previous errors, so it gets
+  /// the full ResetState().
+  void BeginBatch() noexcept;
   /// @brief Clamps the input to the first layer.
   /// @param input Reference to the input vector.
   void Clamp(const std::vector<float>& input);

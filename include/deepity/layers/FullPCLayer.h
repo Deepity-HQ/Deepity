@@ -311,6 +311,8 @@ public:
   void UnclampState() noexcept;
   /// @brief Resets this layer's beliefs (z) without touching learned weights.
   void ResetState() noexcept;
+  /// @brief Zeroes only the momentum buffer, the one piece of state that would leak between batches.
+  void ResetMomentum() noexcept;
 
   /// @brief Whether ClampState() is currently active on this layer.
   bool IsClamped() const noexcept
