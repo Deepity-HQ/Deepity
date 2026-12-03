@@ -298,6 +298,10 @@ void TestGuards()
   threw = false;
   try { narrow->Compile(); } catch (const std::invalid_argument&) { threw = true; }
   Check(threw, "residual width mismatch is rejected");
+
+  threw = false;
+  try { narrow->GetLayers()[0]->SetResidual(true); } catch (const std::invalid_argument&) { threw = true; }
+  Check(threw, "layer-level SetResidual rejects a width mismatch");
 }
 } // namespace
 

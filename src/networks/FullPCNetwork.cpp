@@ -81,6 +81,10 @@ void FullPCNetwork::ProjectForward()
 
 void FullPCNetwork::DirectFeedbackUpdate() noexcept
 {
+  // Nothing to do (and no refresh to pay for) when feedback is off on every layer.
+  if (std::all_of(layers.begin(), layers.end() - 1, [](auto& l) { return l->FeedbackOff(); }))
+    return;
+
   // Refreshes preact against the final z, as UpdateWeights() does. The terminal error used below
   // is the last settling step's, not recomputed.
   for (size_t i = 0; i + 1 < layers.size(); ++i)

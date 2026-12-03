@@ -505,7 +505,7 @@ void FullPCLayer::UpdateWeights() noexcept
 
 void FullPCLayer::DirectFeedbackUpdate() noexcept
 {
-  if (layerAbove == nullptr || layerAbove->GetDirectFeedbackWeights() == nullptr)
+  if (FeedbackOff() || layerAbove == nullptr || layerAbove->GetDirectFeedbackWeights() == nullptr)
     return;
 
   backend->MatMul(

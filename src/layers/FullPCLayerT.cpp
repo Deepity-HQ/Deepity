@@ -747,7 +747,7 @@ template <typename T, typename AccumT> void FullPCLayerT<T, AccumT>::UpdateDownW
 
 template <typename T, typename AccumT> void FullPCLayerT<T, AccumT>::DirectFeedbackUpdate() noexcept
 {
-  if (layerAbove == nullptr || layerAbove->GetDirectFeedbackWeights() == nullptr)
+  if (FeedbackOff() || layerAbove == nullptr || layerAbove->GetDirectFeedbackWeights() == nullptr)
     return;
 
   backend->MatMulAccum(

@@ -285,7 +285,6 @@ void DirectKPPCLayer::ComputeMuOnly() noexcept
     return;
 
   size_t Nout = batchSize * nextSize;
-  size_t N = batchSize * size;
 
   if (isClamped && muCacheValid)
   {
@@ -517,7 +516,7 @@ void DirectKPPCLayer::UpdateWeights() noexcept
 
 void DirectKPPCLayer::DirectFeedbackUpdate() noexcept
 {
-  if (layerAbove == nullptr || layerAbove->GetDirectFeedbackWeights() == nullptr)
+  if (FeedbackOff() || layerAbove == nullptr || layerAbove->GetDirectFeedbackWeights() == nullptr)
     return;
 
   // proj = terminalLayer->GetErrors() @ layerAbove->GetDirectFeedbackWeights()^T

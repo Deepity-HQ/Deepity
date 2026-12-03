@@ -153,7 +153,9 @@ public:
   /// error.
   void DirectFeedbackUpdate() noexcept
   {
-    if (useBidirectional)
+    // Nothing to do (and no refresh to pay for) when feedback is off on every layer.
+    if (useBidirectional ||
+        std::all_of(layers.begin(), layers.end() - 1, [](auto& l) { return l->FeedbackOff(); }))
       return;
     for (size_t i = 0; i + 1 < layers.size(); ++i)
       layers[i]->ComputeMuOnly();

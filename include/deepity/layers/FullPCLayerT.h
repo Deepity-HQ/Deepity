@@ -9,6 +9,7 @@
 #include <map>
 #include <memory>
 #include <random>
+#include <stdexcept>
 #include <vector>
 
 /**
@@ -226,8 +227,12 @@ public:
     return useMuPCInit;
   }
 
-  void SetResidual(bool enabled) noexcept
+  /// @throws std::invalid_argument if enabling it while size != nextSize, since the skip would
+  /// read past the end of z.
+  void SetResidual(bool enabled)
   {
+    if (enabled && size != nextSize)
+      throw std::invalid_argument("FullPCLayerT::SetResidual(): residual needs size == nextSize.");
     useResidual = enabled;
   }
   bool GetResidual() const noexcept
@@ -314,7 +319,13 @@ public:
   void ClampState(const std::vector<T>& inputData) noexcept;
   void UnclampState() noexcept;
   void ResetState() noexcept;
-  /// @brief Zeroes only the momentum buffer, the one piece of state that would leak between batches.
+  /// @brief True when direct feedback does nothing and may be skipped: the feedback rate is zero on
+  /// the CPU. Not applied on the GPU, where a recorded graph must keep honoring a later rate change.
+  bool FeedbackOff() const noexcept
+  {
+    return fl == AccumT(0) && backend->GetDeviceType() == DeviceType::DEVICE_CPU;
+  }
+  /// @brief Zeroes only the momentum buffer, the one state that would leak between batches.
   void ResetMomentum() noexcept;
 
   bool IsClamped() const noexcept

@@ -9,6 +9,7 @@
 #include <map>
 #include <memory>
 #include <random>
+#include <stdexcept>
 #include <vector>
 
 /**
@@ -38,7 +39,7 @@ protected:
   float fl;    ///< Feedback rate for Psi.
   float lmbda; ///< Weight decay (L2 regularization) coefficient, shared between W and Psi.
 
-  // mu = a * (W @ phi(z)) + b [+ z if useResidual].
+  // mu = f(a * (W @ z) + b) [+ z if useResidual, after f]. Differs from SimplePCLayer's W@phi(z)+b.
   float a = 1.0f;           ///< muPC forward-scaling factor, see SetMuPCScale().
   bool useResidual = false; ///< Whether the residual/skip connection is enabled, see SetResidual().
 
@@ -218,11 +219,14 @@ public:
     return useMuPCInit;
   }
 
-  /// @brief Enables the residual/skip connection. Requires
-  /// size == nextSize. Normally called by the owning network at
+  /// @brief Enables the residual/skip connection. Normally called by the owning network at
   /// Compile() time.
-  void SetResidual(bool enabled) noexcept
+  /// @throws std::invalid_argument if enabling it while size != nextSize, since the skip would
+  /// read past the end of z.
+  void SetResidual(bool enabled)
   {
+    if (enabled && size != nextSize)
+      throw std::invalid_argument("FullPCLayer::SetResidual(): residual needs size == nextSize.");
     useResidual = enabled;
   }
   /// @brief Returns whether the residual connection is enabled, see
@@ -311,7 +315,13 @@ public:
   void UnclampState() noexcept;
   /// @brief Resets this layer's beliefs (z) without touching learned weights.
   void ResetState() noexcept;
-  /// @brief Zeroes only the momentum buffer, the one piece of state that would leak between batches.
+  /// @brief True when direct feedback does nothing and may be skipped: the feedback rate is zero on
+  /// the CPU. Not applied on the GPU, where a recorded graph must keep honoring a later rate change.
+  bool FeedbackOff() const noexcept
+  {
+    return fl == 0.0f && backend->GetDeviceType() == DeviceType::DEVICE_CPU;
+  }
+  /// @brief Zeroes only the momentum buffer, the one state that would leak between batches.
   void ResetMomentum() noexcept;
 
   /// @brief Whether ClampState() is currently active on this layer.

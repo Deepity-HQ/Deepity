@@ -334,6 +334,12 @@ public:
   {
     return useCrossEntropy;
   }
+  /// @brief True when direct feedback does nothing and may be skipped: the feedback rate is zero on
+  /// the CPU. Not applied on the GPU, where a recorded graph must keep honoring a later rate change.
+  bool FeedbackOff() const noexcept
+  {
+    return fl == 0.0f && backend->GetDeviceType() == DeviceType::DEVICE_CPU;
+  }
   /// @brief Returns the current feedback rate for Psi.
   float GetFeedbackRate() const noexcept
   {
