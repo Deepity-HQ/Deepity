@@ -60,7 +60,7 @@ void FullPCNetwork::ClampDevice(const float* deviceSrc, size_t n)
   layers.front()->ClampStateDevice(deviceSrc, n);
 }
 
-void FullPCNetwork::ProjectForward()
+void FullPCNetwork::ProjectForward() noexcept
 {
   // A clamped layer above (the training target) is kept; Predict leaves the terminal free, so it
   // receives mu. Hidden errors stay zero from BeginBatch(), exact because z == mu after this.

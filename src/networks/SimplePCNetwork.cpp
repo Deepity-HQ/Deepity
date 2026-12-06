@@ -1,10 +1,9 @@
+#include <deepity/utils/DenormalGuard.h>
 #include <deepity/utils/RandomizeDistribution.h>
 #include <deepity/backend/CPUBackend.h>
 #include <deepity/networks/SimplePCNetwork.h>
 #include <iostream>
 #include <omp.h>
-#include <pmmintrin.h>
-#include <xmmintrin.h>
 
 namespace Deep
 {
@@ -87,6 +86,7 @@ void SimplePCNetwork::UpdateWeights()
 float SimplePCNetwork::TrainStep(const std::vector<float>& x, const std::vector<float>& y,
                                  int inferenceSteps)
 {
+  DenormalGuard denormals;
   ResetState();
   Clamp(x);
   GetTerminalLayer()->ClampState(y);
@@ -107,6 +107,7 @@ float SimplePCNetwork::TrainStep(const std::vector<float>& x, const std::vector<
 
 std::vector<float> SimplePCNetwork::Predict(const std::vector<float>& x, int inferenceSteps)
 {
+  DenormalGuard denormals;
   ResetState();
   Clamp(x);
 
@@ -161,7 +162,7 @@ std::vector<float> SimplePCNetwork::Predict(const std::vector<float>& x, int inf
   return result;
 }
 
-void SimplePCNetwork::ProjectForward()
+void SimplePCNetwork::ProjectForward() noexcept
 {
   for (size_t i = 0; i + 1 < layers.size(); ++i)
   {
@@ -182,6 +183,7 @@ float SimplePCNetwork::TrainStepWithProjection(const std::vector<float>& x,
                                                const std::vector<float>& y, int inferenceSteps,
                                                bool computeEnergy)
 {
+  DenormalGuard denormals;
   ResetState();
   Clamp(x);
   GetTerminalLayer()->ClampState(y);
@@ -256,6 +258,7 @@ float SimplePCNetwork::TrainStepWithProjection(const std::vector<float>& x,
 std::vector<float> SimplePCNetwork::PredictWithProjection(const std::vector<float>& x,
                                                           int inferenceSteps)
 {
+  DenormalGuard denormals;
   ResetState();
   Clamp(x);
   // ProjectForward() leaves every error at exactly zero, so settling changes nothing.
@@ -323,11 +326,7 @@ void SimplePCNetwork::SetMuCacheThreshold(float threshold) noexcept
 
 void SimplePCNetwork::Compile()
 {
-#pragma omp parallel
-  {
-    _MM_SET_FLUSH_ZERO_MODE(_MM_FLUSH_ZERO_ON);
-    _MM_SET_DENORMALS_ZERO_MODE(_MM_DENORMALS_ZERO_ON);
-  }
+  FlushDenormalsOnWorkers();
   size_t total_floats_needed = 0;
   for (auto& layer : layers)
     total_floats_needed += layer->GetRequiredFloats();

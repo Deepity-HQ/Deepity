@@ -197,7 +197,7 @@ public:
   /// own doc). Also rescales DKP's feedback rate by the new `a` (see
   /// SetFeedbackRate()). 1.0 (the default) reproduces plain, unscaled
   /// PC. Normally called by the owning network at Compile() time.
-  void SetMuPCScale(float a);
+  void SetMuPCScale(float a) noexcept;
   /// @brief Returns the current muPC forward-scaling factor, see
   /// SetMuPCScale().
   float GetMuPCScale() const noexcept
@@ -386,7 +386,7 @@ public:
     optPsi = o;
   }
   /// @brief Sets the learning rate, propagating it to the optimizer state.
-  void SetLearningRate(float learningRate);
+  void SetLearningRate(float learningRate) noexcept;
   /// @brief Sets the inference rate.
   void SetInferenceRate(float inferenceRate) noexcept
   {
@@ -394,7 +394,7 @@ public:
   }
   /// @brief Sets the feedback rate, propagating `feedbackRate * a` to
   /// the optimizer state.
-  void SetFeedbackRate(float feedbackRate);
+  void SetFeedbackRate(float feedbackRate) noexcept;
   /// @brief Sets the weight decay coefficient.
   void SetLambda(float lmbda) noexcept
   {

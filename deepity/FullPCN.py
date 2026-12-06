@@ -325,6 +325,8 @@ class FullPCN:
         center_weights:
             Re-center each layer's W rows after every weight update.
         """
+        if self._configured:
+            raise RuntimeError("configure() was already called: its structure is fixed once compiled. Build a new network, or use the set_* methods.")
         if use_bpc:
             if self.device != "cpu" or self.dtype not in ("float32", "float64"):
                 raise ValueError("use_bpc supports device='cpu' with dtype 'float32' or 'float64' only.")

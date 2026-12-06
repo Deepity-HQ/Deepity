@@ -255,7 +255,7 @@ std::vector<float> SimpleConvPCNetwork::Predict(const std::vector<float>& x, int
   return result;
 }
 
-void SimpleConvPCNetwork::ProjectForward()
+void SimpleConvPCNetwork::ProjectForward() noexcept
 {
   for (size_t i = 0; i + 1 < layers.size(); ++i)
   {

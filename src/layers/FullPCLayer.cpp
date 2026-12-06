@@ -35,14 +35,14 @@ FullPCLayer::FullPCLayer(size_t size, size_t nextSize, size_t terminalSize, size
   BindMemory(*localArena);
 }
 
-void FullPCLayer::SetLearningRate(float learningRate)
+void FullPCLayer::SetLearningRate(float learningRate) noexcept
 {
   lr = learningRate;
   if (lr_device)
     backend->CopyFromHost(lr_device, &lr, 1);
 }
 
-void FullPCLayer::SetFeedbackRate(float feedbackRate)
+void FullPCLayer::SetFeedbackRate(float feedbackRate) noexcept
 {
   fl = feedbackRate;
   if (fl_device)
@@ -52,7 +52,7 @@ void FullPCLayer::SetFeedbackRate(float feedbackRate)
   }
 }
 
-void FullPCLayer::SetMuPCScale(float muPCScale)
+void FullPCLayer::SetMuPCScale(float muPCScale) noexcept
 {
   a = muPCScale;
   if (fl_device)

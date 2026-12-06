@@ -205,7 +205,7 @@ public:
   /// @brief Seeds hidden layers from a genuine forward pass through
   /// current weights, instead of zero-init. Call after Clamp(),
   /// before the settling loop.
-  void ProjectForward()
+  void ProjectForward() noexcept
   {
     for (size_t i = 0; i + 1 < layers.size(); ++i)
     {

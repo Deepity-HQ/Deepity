@@ -166,7 +166,7 @@ class SimplePCN(ModelFileMixin, dy.SimplePCNetwork):
         seed: Optional[int] = None,
         dist: str = "normal",
         center_weights: bool = False,
-    ) -> None:
+    ) -> "SimplePCN":
         """
         Configure the network and build its backend layers.
 
@@ -197,6 +197,8 @@ class SimplePCN(ModelFileMixin, dy.SimplePCNetwork):
         center_weights:
             Re-center each layer's W rows after every weight update.
         """
+        if self._configured:
+            raise RuntimeError("configure() was already called: its structure is fixed once compiled. Build a new network, or use the set_* methods.")
 
         self._learning_rate = learning_rate
         self._inference_rate = inference_rate
@@ -216,6 +218,7 @@ class SimplePCN(ModelFileMixin, dy.SimplePCNetwork):
         self._configured = True
         self.set_center_weights(center_weights)
 
+        return self
 
     def _current_hyperparameters(self) -> dict:
         return {"learning_rate": self._learning_rate, "inference_rate": self._inference_rate, "lmbda": self._lambda, "optimizer": self._optimizer, "center_weights": self._center_weights}

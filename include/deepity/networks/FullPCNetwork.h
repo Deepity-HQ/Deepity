@@ -93,7 +93,7 @@ public:
   /// @brief Seeds hidden layers from a genuine forward pass through
   /// current weights, instead of zero-init. Call after Clamp(), before
   /// the settling loop.
-  void ProjectForward();
+  void ProjectForward() noexcept;
   /// @brief Computes the terminal layer's error/energy against its
   /// clamped target. Call AFTER clamping the target onto the terminal
   /// layer, and BEFORE DirectFeedbackUpdate().
@@ -140,13 +140,13 @@ public:
       layer->SetPsiOptimizer(o);
   }
   /// @brief Sets the learning rate (W) on every layer.
-  void SetLearningRate(float lr)
+  void SetLearningRate(float lr) noexcept
   {
     for (auto& layer : layers)
       layer->SetLearningRate(lr);
   }
   /// @brief Sets the feedback rate (Psi) on every layer.
-  void SetFeedbackRate(float fl)
+  void SetFeedbackRate(float fl) noexcept
   {
     for (auto& layer : layers)
       layer->SetFeedbackRate(fl);

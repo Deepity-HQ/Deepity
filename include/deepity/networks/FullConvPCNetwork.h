@@ -52,7 +52,7 @@ public:
   void RandomizeWeights(std::mt19937& rng, const char* distribution = "normal");
   void ResetState() noexcept;
   void Clamp(const std::vector<float>& input);
-  void ProjectForward();
+  void ProjectForward() noexcept;
   float CalculateTerminalError() noexcept;
   void DirectFeedbackUpdate() noexcept;
   float Step(bool computeEnergy = true) noexcept;

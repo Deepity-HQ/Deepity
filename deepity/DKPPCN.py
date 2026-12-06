@@ -56,6 +56,7 @@ class DKPPCN(dy.DirectKPPCNetwork):
         self._optimizer: Optional[str] = None
         self._psi_optimizer: Optional[str] = None
         self._flags: dict = {}
+        self._configured = False
         self.default_inference_steps: int = 1
         self.card: Optional[dict] = None
 
@@ -160,7 +161,8 @@ class DKPPCN(dy.DirectKPPCNetwork):
         use_cross_entropy: bool = False,
     ) -> "DKPPCN":
         """
-        Configure and initialize the DKP network.
+        Configure and initialize the DKP network. Calling it again keeps the layers and weights
+        and applies the new settings.
 
         Parameters
         ----------
@@ -208,14 +210,21 @@ class DKPPCN(dy.DirectKPPCNetwork):
         self._optimizer = optimizer
         self._psi_optimizer = psi_optimizer
 
-        self._build_backend()
-
+        if self._configured:  # reconfigure: keep the layers and weights, apply the new settings
+            self.set_learning_rate(learning_rate)
+            self.set_inference_rate(inference_rate)
+            self.set_feedback_rate(feedback_rate)
+            self.set_lambda(lmbda)
+        else:
+            self._build_backend()
         self.set_optimizer(optimizer)
         self.set_psi_optimizer(psi_optimizer)
 
-        self.compile()
-        if not getattr(self, "_defer_randomize", False):  # set by dp.load, which overwrites every weight
-            self.randomize_weights()
+        if not self._configured:
+            self.compile()
+            if not getattr(self, "_defer_randomize", False):  # set by dp.load, which overwrites every weight
+                self.randomize_weights()
+            self._configured = True
         self.set_center_weights(center_weights)
         self.set_psi_decay(-1.0 if psi_decay is None else psi_decay)
         self._flags = {"center_weights": center_weights, "psi_decay": psi_decay, "use_cross_entropy": False}
@@ -274,10 +283,15 @@ class DKPPCN(dy.DirectKPPCNetwork):
 
     def set_inference_rate(self, inference_rate: float) -> None:
         """Set the inference/settling rate."""
-        for layer in self.layers:
-            layer.set_inference_rate(inference_rate)
+        super().set_inference_rate(inference_rate)
 
         self._inference_rate = inference_rate
+
+    def set_lambda(self, lmbda: float) -> None:
+        """Set the weight decay coefficient."""
+        super().set_lambda(lmbda)
+
+        self._lambda = lmbda
 
     def compile(self) -> None:
         """Allocate backend buffers for the network built by

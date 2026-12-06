@@ -161,7 +161,7 @@ class SequentialPCN(ModelFileMixin, dy.DiscriminativePCNetwork):
         lmbda: float = 1e-2,
         optimizer: str = "SGD",
         center_weights: bool = False,
-    ) -> None:
+    ) -> "SequentialPCN":
         """
         Configure network hyperparameters and initialize the backend.
         Must be called once, before train_step()/predict().
@@ -173,6 +173,8 @@ class SequentialPCN(ModelFileMixin, dy.DiscriminativePCNetwork):
         @param optimizer Optimizer used for the forward weights.
         @param center_weights Re-center each layer's W rows after every weight update.
         """
+        if self._configured:
+            raise RuntimeError("configure() was already called: its structure is fixed once compiled. Build a new network, or use the set_* methods.")
 
         self._learning_rate = learning_rate
         self._inference_rate = inference_rate
@@ -184,6 +186,7 @@ class SequentialPCN(ModelFileMixin, dy.DiscriminativePCNetwork):
         self.set_optimizer(optimizer)
         self.set_center_weights(center_weights)
 
+        return self
 
     def _current_hyperparameters(self) -> dict:
         return {"learning_rate": self._learning_rate, "inference_rate": self._inference_rate, "precision_rate": self._precision_rate, "lmbda": self._lambda, "optimizer": self._optimizer, "center_weights": self._center_weights}

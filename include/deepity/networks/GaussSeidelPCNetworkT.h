@@ -123,7 +123,7 @@ public:
 
   /// @brief Seeds every hidden layer's z from a genuine forward pass
   /// through current weights, instead of zero-init.
-  void ProjectForward()
+  void ProjectForward() noexcept
   {
     for (size_t i = 0; i + 1 < layers.size(); ++i)
     {

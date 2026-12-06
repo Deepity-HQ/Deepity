@@ -133,6 +133,8 @@ class ConvolutionalPCN(ModelFileMixin, dy.ConvPCNetwork):
         @param lmbda Regularization parameter.
         @param center_weights Re-center each layer's W rows after every weight update.
         """
+        if self._learning_rate is not None:
+            raise RuntimeError("configure() was already called: its structure is fixed once compiled. Build a new network, or use the set_* methods.")
         self._learning_rate = learning_rate
         self._inference_rate = inference_rate
         self._precision_rate = precision_rate

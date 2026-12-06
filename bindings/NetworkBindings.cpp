@@ -953,6 +953,10 @@ void bind_networks(nb::module_& m)
            "Sets the learning rate for the forward weights W, on every layer.")
       .def("set_feedback_rate", &Deep::DirectKPPCNetwork::SetFeedbackRate, nb::arg("fl"),
            "Sets the learning rate for the feedback weights Psi, on every layer.")
+      .def("set_inference_rate", &Deep::DirectKPPCNetwork::SetInferenceRate, nb::arg("ir"),
+           "Sets the inference (settling) rate on every layer.")
+      .def("set_lambda", &Deep::DirectKPPCNetwork::SetLambda, nb::arg("lmbda"),
+           "Sets the weight decay coefficient on every layer.")
       .def("set_psi_decay", &Deep::DirectKPPCNetwork::SetPsiDecay, nb::arg("decay"),
            "Sets Psi's own decay on every layer; negative keeps the legacy behavior.")
       .def("set_use_cross_entropy", &Deep::DirectKPPCNetwork::SetUseCrossEntropy, nb::arg("enabled"),
