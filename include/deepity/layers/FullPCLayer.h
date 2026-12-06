@@ -47,6 +47,7 @@ protected:
 
   bool isClamped = false;    ///< Whether ClampState() is currently active.
   bool muCacheValid = false; ///< Whether `cachedMu` holds a valid, up-to-date value.
+  bool muFresh = false;      ///< mu/preact were just computed from the current z and weights; the next CalculateState() skips recomputing them.
 
   FullPCLayer* layerAbove = nullptr; ///< The next layer up, or nullptr if this is terminal.
   FullPCLayer* layerBelow =
@@ -336,6 +337,15 @@ public:
   void InvalidateMuCache() noexcept
   {
     muCacheValid = false;
+    muFresh = false;
+  }
+
+  /// @brief Declares that the last ComputeMuOnly() used the current z and weights, so the next
+  /// CalculateState() reuses that mu instead of running the GEMM again. Anything that changes z or
+  /// the weights clears it.
+  void MarkMuFresh() noexcept
+  {
+    muFresh = true;
   }
 
   /// @brief Enables momentum (inertial) settling: the update direction

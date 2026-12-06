@@ -821,30 +821,36 @@ endif()
 
 # --- Optional: Use Google Benchmark -----------------------------------
 
-include(FetchContent)
-FetchContent_Declare(
-    benchmark
-    GIT_REPOSITORY https://github.com/google/benchmark.git
-    GIT_TAG v1.9.1
-)
-set(BENCHMARK_ENABLE_TESTING OFF CACHE BOOL "" FORCE)
-# Google Benchmark defaults this ON and applies -Werror/-pedantic-errors
-# to ITS OWN sources -- on a newer Clang, that turns its (harmless,
-# widely-supported) use of __COUNTER__ into a hard failure under
-# -Wc2y-extensions, since __COUNTER__ isn't standardized until C2y. Not
-# our code, not our warning bar -- just let this dependency build.
-set(BENCHMARK_ENABLE_WERROR OFF CACHE BOOL "" FORCE)
-FetchContent_MakeAvailable(benchmark)
-# BENCHMARK_ENABLE_WERROR above doesn't cover this: benchmark's own
-# CMakeLists.txt applies -pedantic-errors to itself UNCONDITIONALLY (not
-# gated by that option), which alone is enough to promote the
-# __COUNTER__ diagnostic above to a hard error. A later -Wno-* on the
-# command line overrides an earlier -pedantic-errors for that specific
-# category, so suppress it directly on the already-defined target
-# rather than patching benchmark's vendored source.
-if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|IntelLLVM")
-    target_compile_options(benchmark PRIVATE -Wno-c2y-extensions)
-    target_compile_options(benchmark_main PRIVATE -Wno-c2y-extensions)
+# Only the three Google Benchmark executables need it. Turning this OFF skips the fetch and its configure-time
+# feature probes entirely (a CI job that runs a few tests has no use for them).
+option(DEEPITY_BUILD_BENCHMARKS "Fetch Google Benchmark and build the benchmark executables that use it" ON)
+
+if(DEEPITY_BUILD_BENCHMARKS)
+    include(FetchContent)
+    FetchContent_Declare(
+        benchmark
+        GIT_REPOSITORY https://github.com/google/benchmark.git
+        GIT_TAG v1.9.1
+    )
+    set(BENCHMARK_ENABLE_TESTING OFF CACHE BOOL "" FORCE)
+    # Google Benchmark defaults this ON and applies -Werror/-pedantic-errors
+    # to ITS OWN sources -- on a newer Clang, that turns its (harmless,
+    # widely-supported) use of __COUNTER__ into a hard failure under
+    # -Wc2y-extensions, since __COUNTER__ isn't standardized until C2y. Not
+    # our code, not our warning bar -- just let this dependency build.
+    set(BENCHMARK_ENABLE_WERROR OFF CACHE BOOL "" FORCE)
+    FetchContent_MakeAvailable(benchmark)
+    # BENCHMARK_ENABLE_WERROR above doesn't cover this: benchmark's own
+    # CMakeLists.txt applies -pedantic-errors to itself UNCONDITIONALLY (not
+    # gated by that option), which alone is enough to promote the
+    # __COUNTER__ diagnostic above to a hard error. A later -Wno-* on the
+    # command line overrides an earlier -pedantic-errors for that specific
+    # category, so suppress it directly on the already-defined target
+    # rather than patching benchmark's vendored source.
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|IntelLLVM")
+        target_compile_options(benchmark PRIVATE -Wno-c2y-extensions)
+        target_compile_options(benchmark_main PRIVATE -Wno-c2y-extensions)
+    endif()
 endif()
 
 # --- Tests -----------------------------------------------------------
@@ -872,12 +878,14 @@ if(DEEPITY_BUILD_TESTS)
     # --- Benchmarks (Google Benchmark, BENCHMARK_MAIN() -- perf only, not
     # registered with ctest since they have no pass/fail) -----------------
 
-    add_executable(ActivationBenchmark tests/tActivations.cpp)
-    target_link_libraries(ActivationBenchmark PRIVATE Deepity benchmark::benchmark)
-    set_target_properties(ActivationBenchmark PROPERTIES
-        RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin
-    )
-    list(APPEND DEEPITY_TEST_TARGETS ActivationBenchmark)
+    if(DEEPITY_BUILD_BENCHMARKS)
+        add_executable(ActivationBenchmark tests/tActivations.cpp)
+        target_link_libraries(ActivationBenchmark PRIVATE Deepity benchmark::benchmark)
+        set_target_properties(ActivationBenchmark PROPERTIES
+            RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin
+        )
+        list(APPEND DEEPITY_TEST_TARGETS ActivationBenchmark)
+    endif()
 
     add_executable(PCNBenchmark tests/tBenchmark.cpp)
     target_link_libraries(PCNBenchmark PRIVATE Deepity)
@@ -886,19 +894,23 @@ if(DEEPITY_BUILD_TESTS)
     )
     list(APPEND DEEPITY_TEST_TARGETS PCNBenchmark)
 
-    add_executable(GflopsBenchmark tests/tGflopsBenchmark.cpp)
-    target_link_libraries(GflopsBenchmark PRIVATE Deepity benchmark::benchmark)
-    set_target_properties(GflopsBenchmark PROPERTIES
-        RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin
-    )
-    list(APPEND DEEPITY_TEST_TARGETS GflopsBenchmark)
+    if(DEEPITY_BUILD_BENCHMARKS)
+        add_executable(GflopsBenchmark tests/tGflopsBenchmark.cpp)
+        target_link_libraries(GflopsBenchmark PRIVATE Deepity benchmark::benchmark)
+        set_target_properties(GflopsBenchmark PROPERTIES
+            RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin
+        )
+        list(APPEND DEEPITY_TEST_TARGETS GflopsBenchmark)
+    endif()
 
-    add_executable(ReadmeBenchmark tests/tReadme.cpp)
-    target_link_libraries(ReadmeBenchmark PRIVATE Deepity benchmark::benchmark)
-    set_target_properties(ReadmeBenchmark PROPERTIES
-        RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin
-    )
-    list(APPEND DEEPITY_TEST_TARGETS ReadmeBenchmark)
+    if(DEEPITY_BUILD_BENCHMARKS)
+        add_executable(ReadmeBenchmark tests/tReadme.cpp)
+        target_link_libraries(ReadmeBenchmark PRIVATE Deepity benchmark::benchmark)
+        set_target_properties(ReadmeBenchmark PROPERTIES
+            RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin
+        )
+        list(APPEND DEEPITY_TEST_TARGETS ReadmeBenchmark)
+    endif()
 
     # --- Correctness verification tests (CPU) -----------------------------
     # Deliberately just one: an end-to-end integration smoke test. The

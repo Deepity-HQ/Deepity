@@ -193,11 +193,11 @@ jobs:
         # than retyping the same flags here, so CI exercises the exact
         # preset a human would run locally - if the preset breaks, CI
         # catches it instead of it silently rotting.
-        # oneDNN is off here: this job only runs the file-format tests, and building oneDNN from
-        # source is most of the build time. The wheel jobs still build with it.
+        # oneDNN and Google Benchmark are off here: this job only runs the file-format tests, and building
+        # oneDNN from source is most of the build time. The wheel jobs still build with oneDNN.
         env:
           CCACHE_DIR: ${{ github.workspace }}\.ccache
-        run: cmake --preset windows-clang -DDEEPITY_USE_ONEDNN=OFF 2>&1 | Tee-Object -FilePath windows-configure.log
+        run: cmake --preset windows-clang -DDEEPITY_USE_ONEDNN=OFF -DDEEPITY_BUILD_BENCHMARKS=OFF 2>&1 | Tee-Object -FilePath windows-configure.log
 
       - name: Build
         env:
@@ -217,6 +217,7 @@ jobs:
           path: |
             windows-configure.log
             windows-build.log
+            build/Release/CMakeFiles/CMakeConfigureLog.yaml
             build/Release/CMakeFiles/CMakeError.log
             build/Release/CMakeFiles/CMakeOutput.log
           if-no-files-found: ignore

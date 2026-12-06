@@ -3,6 +3,7 @@
 #include "deepity/utils/LayerBindHelpers.h"
 #include "deepity/utils/Optimize.h"
 #include "deepity/utils/RandomizeDistribution.h"
+#include <utility>
 
 namespace Deep
 {
@@ -54,6 +55,7 @@ void FullPCLayer::SetFeedbackRate(float feedbackRate) noexcept
 
 void FullPCLayer::SetMuPCScale(float muPCScale) noexcept
 {
+  muFresh = false;
   a = muPCScale;
   if (fl_device)
   {
@@ -161,6 +163,7 @@ size_t FullPCLayer::GetRequiredFloats() const noexcept
 
 void FullPCLayer::RandomizeWeights(std::mt19937& seedGenerator, const char* distribution) noexcept
 {
+  muFresh = false;
   if (nextSize == 0)
     return;
 
@@ -214,7 +217,7 @@ float FullPCLayer::CalculateState(bool needEnergy) noexcept
   if (layerBelow == nullptr)
   {
     backend->Zero(e, N);
-    if (nextSize > 0)
+    if (nextSize > 0 && !std::exchange(muFresh, false))
       ComputeMuOnly();
     return 0.0f;
   }
@@ -239,7 +242,7 @@ float FullPCLayer::CalculateState(bool needEnergy) noexcept
     backend->ComputeError(e, z, layerBelow->mu, N);
   }
 
-  if (nextSize > 0)
+  if (nextSize > 0 && !std::exchange(muFresh, false))
     ComputeMuOnly();
 
   return totalEnergy;
@@ -296,6 +299,7 @@ void FullPCLayer::ComputeMuOnly() noexcept
 
 void FullPCLayer::UpdateState() noexcept
 {
+  muFresh = false;
   size_t N = (size_t)batchSize * size;
 
   if (isClamped)
@@ -368,6 +372,7 @@ void FullPCLayer::UpdateState() noexcept
 
 void FullPCLayer::UpdateWeights() noexcept
 {
+  muFresh = false;
   if (layerAbove == nullptr || nextSize == 0)
     return;
 
@@ -557,6 +562,7 @@ void FullPCLayer::DirectFeedbackUpdate() noexcept
 
 void FullPCLayer::ReconstructBelief() noexcept
 {
+  muFresh = false;
   if (layerBelow == nullptr)
     return;
 
@@ -618,6 +624,7 @@ void FullPCLayer::ClampState(const std::vector<float>& inputData) noexcept
   backend->CopyFromHost(z, inputData.data(), copyFloats);
   isClamped = true;
   muCacheValid = false;
+  muFresh = false;
 }
 
 void FullPCLayer::ClampStateDevice(const float* deviceSrc, size_t n) noexcept
@@ -626,6 +633,7 @@ void FullPCLayer::ClampStateDevice(const float* deviceSrc, size_t n) noexcept
   backend->Copy(z, deviceSrc, copyFloats);
   isClamped = true;
   muCacheValid = false;
+  muFresh = false;
 }
 
 void FullPCLayer::UnclampState() noexcept
@@ -635,6 +643,7 @@ void FullPCLayer::UnclampState() noexcept
 
 void FullPCLayer::ResetState() noexcept
 {
+  muFresh = false;
   size_t N = (size_t)batchSize * size;
   backend->Zero(z, N);
   backend->Zero(e, N);
