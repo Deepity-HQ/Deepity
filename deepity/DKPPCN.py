@@ -210,6 +210,8 @@ class DKPPCN(dy.DirectKPPCNetwork):
         self._optimizer = optimizer
         self._psi_optimizer = psi_optimizer
 
+        if not self._configured and len(self.layers):  # a failed first attempt leaves its layers behind
+            raise RuntimeError("configure() failed part-way earlier. Build a new network.")
         if self._configured:  # reconfigure: keep the layers and weights, apply the new settings
             self.set_learning_rate(learning_rate)
             self.set_inference_rate(inference_rate)

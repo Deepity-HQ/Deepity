@@ -163,6 +163,8 @@ class FullPCN:
         # explicitly wrapped method/property above takes precedence) --
         # forwards anything else (e.g. batch_size) straight to the
         # underlying bound network.
+        if name == "_impl" or name.startswith("__"):  # not built yet (copy, pickle): don't recurse
+            raise AttributeError(name)
         return getattr(self._impl, name)
 
     def _validate_architecture(self) -> None:
@@ -325,8 +327,8 @@ class FullPCN:
         center_weights:
             Re-center each layer's W rows after every weight update.
         """
-        if self._configured:
-            raise RuntimeError("configure() was already called: its structure is fixed once compiled. Build a new network, or use the set_* methods.")
+        if self._configured or len(self.layers):  # a failed first attempt leaves its layers behind
+            raise RuntimeError("configure() was already called, or failed part-way: its structure is fixed once built. Build a new network, or use the set_* methods.")
         if use_bpc:
             if self.device != "cpu" or self.dtype not in ("float32", "float64"):
                 raise ValueError("use_bpc supports device='cpu' with dtype 'float32' or 'float64' only.")
@@ -397,13 +399,18 @@ class FullPCN:
                 "Call net.configure(...) before training or prediction."
             )
 
+    def _require_unconfigured(self, name: str) -> None:
+        if self._configured:
+            raise RuntimeError(f"{name}() only works before configure(): it is baked in at compile time. Pass it to configure().")
+
     def set_use_mu_pc_scaling(self, enabled: bool) -> None:
         """
         Enable/disable muPC's Table 1 parameterization. Only takes effect
         if set before compile() (i.e. via configure()'s own kwarg, or
         before a manual compile() call); calling this after the network
-        is already configured has no effect.
+        is already configured raises.
         """
+        self._require_unconfigured("set_use_mu_pc_scaling")
         self._impl.set_use_mu_pc_scaling(enabled)
 
     def set_use_residual_connections(self, enabled: bool) -> None:
@@ -412,6 +419,7 @@ class FullPCN:
         takes effect if set before compile(), same caveat as
         set_use_mu_pc_scaling().
         """
+        self._require_unconfigured("set_use_residual_connections")
         self._impl.set_use_residual_connections(enabled)
 
     def set_use_ipc(self, enabled: bool) -> None:

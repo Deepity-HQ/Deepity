@@ -197,8 +197,8 @@ class SimplePCN(ModelFileMixin, dy.SimplePCNetwork):
         center_weights:
             Re-center each layer's W rows after every weight update.
         """
-        if self._configured:
-            raise RuntimeError("configure() was already called: its structure is fixed once compiled. Build a new network, or use the set_* methods.")
+        if self._configured or len(self.layers):  # a failed first attempt leaves its layers behind
+            raise RuntimeError("configure() was already called, or failed part-way: its structure is fixed once built. Build a new network, or use the set_* methods.")
 
         self._learning_rate = learning_rate
         self._inference_rate = inference_rate
