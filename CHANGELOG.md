@@ -101,6 +101,8 @@ earlier history.
 
 ### Fixed
 
+- `GaussSeidelPCN` had no terminal layer, so its last Linear's output width never existed: `predict` returned the previous layer's prediction (a hidden-width array) and `train_step` clamped `Y` into a buffer of the wrong width. It now adds the terminal layer like every other dense network, so `predict` returns the last Linear's output. `export_onnx` no longer drops the last layer for it, and `train_step`, `predict` and `train_step_with_projection` reject a wrongly sized `X` or `Y`. Results from earlier `GaussSeidelPCN` runs are not comparable.
+
 - `ModelIO::Load()` and `LoadCheckpoint()` silently skipped a tensor missing from the file, leaving random weights. They now throw, naming the tensor. (A file marked as an inference artifact may still lack Psi, and empty tensors are never written.)
 
 - `ModelIO::Save()` truncated every `Psi` tensor (DKP and FullPC feedback weights) whenever a layer's size differed from the next layer's: the state dict labeled Psi `[nextSize, terminal]` while the buffer is `[size, terminal]`, so rows were dropped and a resumed run loaded partly wrong feedback weights. Affects `DirectKPPCLayer`, `DirectKPPCLayerT`, `FullPCLayer` and `FullPCLayerT` (the last also staged too few Psi rows on the host). Files written by 0.1.0a8 and earlier still load; their missing rows keep the network's current values.

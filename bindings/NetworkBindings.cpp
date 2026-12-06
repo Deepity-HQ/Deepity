@@ -816,6 +816,8 @@ void bind_networks(nb::module_& m)
           {
             std::vector<float> xvec(x.data(), x.data() + x.size());
             std::vector<float> yvec(y.data(), y.data() + y.size());
+            RequireLayerSize("x", xvec.size(), *self.GetLayers().front());
+            RequireLayerSize("y", yvec.size(), *self.GetTerminalLayer());
             return self.TrainStep(xvec, yvec, steps);
           },
           nb::arg("x"),
@@ -830,6 +832,8 @@ void bind_networks(nb::module_& m)
           {
             std::vector<float> xvec(x.data(), x.data() + x.size());
             std::vector<float> yvec(y.data(), y.data() + y.size());
+            RequireLayerSize("x", xvec.size(), *self.GetLayers().front());
+            RequireLayerSize("y", yvec.size(), *self.GetTerminalLayer());
             return self.TrainStepWithProjection(xvec, yvec, steps);
           },
           nb::arg("x"),
@@ -842,6 +846,7 @@ void bind_networks(nb::module_& m)
           [](Deep::GaussSeidelPCNetwork& self, FloatArray x, int steps)
           {
             std::vector<float> xvec(x.data(), x.data() + x.size());
+            RequireLayerSize("x", xvec.size(), *self.GetLayers().front());
             std::vector<float> result = self.Predict(xvec, steps);
             Deep::GaussSeidelPCLayer* terminal = self.GetTerminalLayer();
             return CopyToNewArray(
