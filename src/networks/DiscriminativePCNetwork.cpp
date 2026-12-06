@@ -286,6 +286,7 @@ float DiscriminativePCNetwork::TrainStep(const std::vector<float>& x, const std:
         UpdateState();
       }
       UpdateWeights();
+      UpdatePrecision();
       bool captureOk = backend->EndGraphCapture();
 
       if (captureOk)
@@ -322,6 +323,7 @@ float DiscriminativePCNetwork::TrainStep(const std::vector<float>& x, const std:
         UpdateState();
       }
       UpdateWeights();
+      UpdatePrecision();
     }
   }
   else
@@ -332,6 +334,7 @@ float DiscriminativePCNetwork::TrainStep(const std::vector<float>& x, const std:
       UpdateState();
     }
     UpdateWeights();
+    UpdatePrecision();
   }
 
   float finalEnergy = CalculateState();

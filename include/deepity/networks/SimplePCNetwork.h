@@ -156,7 +156,7 @@ public:
   /// @param x The batched input data
   /// @param y The batched target data
   /// @param inferenceSteps The number of relaxation iterations
-  /// @return The final energy state of the network before weight updates
+  /// @return The energy of the last settling step (0 if inferenceSteps is 0), before weight updates
   float TrainStep(const std::vector<float>& x, const std::vector<float>& y, int inferenceSteps);
 
   /// @brief Runs a forward prediction pass (clamp, settle, read)

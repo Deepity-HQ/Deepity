@@ -179,7 +179,7 @@ class SimplePCN(ModelFileMixin, dy.SimplePCNetwork):
             State-inference rate used during settling.
 
         lmbda:
-            Precision/regularization parameter for PC layers.
+            Weight decay (L2 regularization) coefficient.
 
         optimizer:
             Optimizer to use: SGD, ADAM, or ADAMW.
@@ -277,23 +277,13 @@ class SimplePCN(ModelFileMixin, dy.SimplePCNetwork):
     ) -> float:
         """Run one training step on a single batch, settling for
         `steps` iterations before updating weights.
-        @return Total settling energy accumulated over `steps`."""
+        @return The energy of the last settling step, before the weight update."""
         self._require_configured()
 
-        self.reset_state()
-        self.clamp_input(to_numpy(X, np.float32))
-        self[-1].clamp_state(to_numpy(Y, np.float32))
+        if steps < 1:
+            raise ValueError(f"steps must be at least 1 to train, got {steps}.")
 
-        total_energy = 0.0
-
-        for _ in range(steps):
-            total_energy += self.calculate_state(True)
-            self.update_state()
-
-        self.update_weights()
-        self[-1].unclamp_state()
-
-        return total_energy
+        return super().train_step(to_numpy(X, np.float32).flatten(), to_numpy(Y, np.float32).flatten(), steps)
 
     def predict(
         self,
@@ -304,14 +294,7 @@ class SimplePCN(ModelFileMixin, dy.SimplePCNetwork):
         @return The terminal layer's beliefs."""
         self._require_configured()
 
-        self.reset_state()
-        self.clamp_input(to_numpy(X, np.float32).flatten())
-
-        for _ in range(steps):
-            self.calculate_state(False)
-            self.update_state()
-
-        return np.array(self[-1].beliefs)
+        return np.asarray(super().predict(to_numpy(X, np.float32).flatten(), steps))
 
     def fit(
         self,
@@ -385,6 +368,7 @@ class SimplePCN(ModelFileMixin, dy.SimplePCNetwork):
         Y = to_numpy(Y, np.float32)
         labels = to_numpy(labels, np.int32)
 
+        prior_lr = self._learning_rate  # restored below so the decay doesn't outlive the call
         if initial_lr is None:
             initial_lr = self._learning_rate
 
@@ -550,6 +534,8 @@ class SimplePCN(ModelFileMixin, dy.SimplePCNetwork):
                         f"{epoch_energy / n_batches:.4f}"
                     ),
                 )
+
+        self.set_learning_rate(prior_lr)
 
         console.print(
             "\n[bold green]✓ I_avg Training complete.[/bold green]\n"

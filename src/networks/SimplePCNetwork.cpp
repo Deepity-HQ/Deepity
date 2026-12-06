@@ -91,13 +91,16 @@ float SimplePCNetwork::TrainStep(const std::vector<float>& x, const std::vector<
   Clamp(x);
   GetTerminalLayer()->ClampState(y);
 
+  // The energy is read on the last settling step, so the weights learn from the same errors as in
+  // FullPCNetwork and DiscriminativePCNetwork instead of a refreshed set.
+  float finalEnergy = 0.0f;
   for (int t = 0; t < inferenceSteps; t++)
   {
-    CalculateState(false);
+    const float energy = CalculateState(t + 1 == inferenceSteps);
+    if (t + 1 == inferenceSteps)
+      finalEnergy = energy;
     UpdateState();
   }
-
-  float finalEnergy = CalculateState(true);
 
   UpdateWeights();
   GetTerminalLayer()->UnclampState();

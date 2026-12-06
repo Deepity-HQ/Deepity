@@ -544,6 +544,38 @@ void bind_networks(nb::module_& m)
            "weights, instead of zero-init. Call after clamp_input(), before "
            "the settling loop.")
       .def(
+          "train_step",
+          [](Deep::DiscriminativePCNetwork& self, FloatArray x, FloatArray y, int steps)
+          {
+            std::vector<float> xvec(x.data(), x.data() + x.size());
+            std::vector<float> yvec(y.data(), y.data() + y.size());
+            RequireLayerSize("x", xvec.size(), *self.GetLayers().front());
+            RequireLayerSize("y", yvec.size(), *self.GetTerminalLayer());
+            return self.TrainStep(xvec, yvec, steps);
+          },
+          nb::arg("x"),
+          nb::arg("y"),
+          nb::arg("steps"),
+          "Runs one training step on a single batch: clamp, settle for `steps` iterations, update "
+          "the weights and precisions, unclamp.\n"
+          "@return The network's energy after the weight update.")
+      .def(
+          "predict",
+          [](Deep::DiscriminativePCNetwork& self, FloatArray x, int steps)
+          {
+            std::vector<float> xvec(x.data(), x.data() + x.size());
+            RequireLayerSize("x", xvec.size(), *self.GetLayers().front());
+            std::vector<float> result = self.Predict(xvec, steps);
+            auto* terminal = self.GetTerminalLayer();
+            return CopyToNewArray(
+                result.data(),
+                {(size_t)terminal->GetBatchSize(), (size_t)terminal->GetInputSize()});
+          },
+          nb::arg("x"),
+          nb::arg("steps"),
+          "Runs inference on `x`, settling for `steps` iterations.\n"
+          "@return The terminal layer's beliefs.")
+      .def(
           "train_step_with_projection",
           [](Deep::DiscriminativePCNetwork& self, FloatArray x, FloatArray y, int steps)
           {
@@ -627,6 +659,38 @@ void bind_networks(nb::module_& m)
            "Seeds hidden layers from a genuine forward pass through current "
            "weights, instead of zero-init. Call AFTER clamp_input(), BEFORE "
            "the settling loop.")
+      .def(
+          "train_step",
+          [](Deep::SimplePCNetwork& self, FloatArray x, FloatArray y, int steps)
+          {
+            std::vector<float> xvec(x.data(), x.data() + x.size());
+            std::vector<float> yvec(y.data(), y.data() + y.size());
+            RequireLayerSize("x", xvec.size(), *self.GetLayers().front());
+            RequireLayerSize("y", yvec.size(), *self.GetTerminalLayer());
+            return self.TrainStep(xvec, yvec, steps);
+          },
+          nb::arg("x"),
+          nb::arg("y"),
+          nb::arg("steps"),
+          "Runs one training step on a single batch: clamp, settle for `steps` iterations, update "
+          "the weights, unclamp.\n"
+          "@return The energy of the last settling step (0 if `steps` is 0), before the weight update.")
+      .def(
+          "predict",
+          [](Deep::SimplePCNetwork& self, FloatArray x, int steps)
+          {
+            std::vector<float> xvec(x.data(), x.data() + x.size());
+            RequireLayerSize("x", xvec.size(), *self.GetLayers().front());
+            std::vector<float> result = self.Predict(xvec, steps);
+            auto* terminal = self.GetTerminalLayer();
+            return CopyToNewArray(
+                result.data(),
+                {(size_t)terminal->GetBatchSize(), (size_t)terminal->GetInputSize()});
+          },
+          nb::arg("x"),
+          nb::arg("steps"),
+          "Runs inference on `x`, settling for `steps` iterations.\n"
+          "@return The terminal layer's beliefs.")
       .def(
           "train_step_with_projection",
           [](Deep::SimplePCNetwork& self, FloatArray x, FloatArray y, int steps, bool computeEnergy)
