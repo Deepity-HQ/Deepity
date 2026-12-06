@@ -71,6 +71,8 @@ earlier history.
 
 ### Changed
 
+- `ConvolutionalPCN` and `SimpleConvolutionalPCN` now add the output layer `Convolution(0, 1, 1)` themselves when the architecture does not end with one. Before, a network without it built and trained without error but `predict` returned the last layer's input-shaped state. They also raise a `ValueError` at construction when a kernel is larger than its input, and `train_step`, `predict` and their `_with_projection` variants on both conv networks reject a wrongly sized `X` or `Y` instead of silently truncating it. A model file saved from a network that lacked the output layer no longer loads.
+
 - `SimplePCN.train_step` and `SequentialPCN.train_step` now run the C++ training step instead of a Python copy of the settling loop, which brings the denormal guard. Weights and `predict` outputs are bit-identical to before. The returned energy is now the last settling step's energy (`SimplePCN`) or the energy after the update (`SequentialPCN`), not a sum over all steps. `train_step` with `steps < 1` raises. `DiscriminativePCNetwork::TrainStep` now also updates precision, as `SequentialPCN` always did through Python.
 
 - Weight distribution strings (`dist=` on `configure()` and `randomize_weights()`, `distribution` on the C++ networks) are now validated. Only `"normal"`, `"normal(mean,std)"` and `"uniform(min,max)"` are accepted; anything else, including a bare `"uniform"` or a typo, raises `ValueError` (`std::invalid_argument` in C++). It used to fall back silently to the default normal initialization.
@@ -98,6 +100,10 @@ earlier history.
 - The generated `docs/python` Doxygen output (now git-ignored), stale examples and experiments, unused benchmark images and profiler dumps.
 
 ### Fixed
+
+- Random weight initialization no longer depends on the OpenMP thread count. The CPU backend drew one random stream per thread, so the same `seed` gave different weights on a 4-core laptop and a 48-core node. The buffer is now filled in fixed 4096-element chunks, each seeded from the seed and its chunk index. `tests/pyThreadCountSeedVerify.py` checks 1, 2, 3 and 7 threads. A given seed now produces different numbers than in earlier versions, so seeded results from before this change can't be reproduced.
+
+- `GaussSeidelPCN` had no terminal layer, so its last Linear's output width never existed: `predict` returned the previous layer's prediction (a hidden-width array) and `train_step` clamped `Y` into a buffer of the wrong width. It now adds the terminal layer like every other dense network, so `predict` returns the last Linear's output. `export_onnx` no longer drops the last layer for it, and `train_step`, `predict` and `train_step_with_projection` reject a wrongly sized `X` or `Y`. Results from earlier `GaussSeidelPCN` runs are not comparable.
 
 - `ModelIO::Load()` and `LoadCheckpoint()` silently skipped a tensor missing from the file, leaving random weights. They now throw, naming the tensor. (A file marked as an inference artifact may still lack Psi, and empty tensors are never written.)
 

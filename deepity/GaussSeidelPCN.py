@@ -140,6 +140,24 @@ class GaussSeidelPCN(ModelFileMixin, dy.GaussSeidelPCNetwork):
                 activation_deriv="d" + activation,
             )
 
+        # Terminal (sink) layer: without it the last layer's state is the previous layer's prediction,
+        # so the last Linear's output width never exists and predict() returns a hidden state.
+        terminal_size = next(
+            component.out_n
+            for component in reversed(self.architecture)
+            if isinstance(component, Linear)
+        )
+
+        super().add_layer(
+            terminal_size,
+            0,
+            lr=self._learning_rate,
+            ir=self._inference_rate,
+            lmbda=self._lambda,
+            activation="linear",
+            activation_deriv="dlinear",
+        )
+
     def configure(
         self,
         learning_rate: float = 1e-6,
@@ -160,7 +178,7 @@ class GaussSeidelPCN(ModelFileMixin, dy.GaussSeidelPCNetwork):
             State-inference rate used during settling.
 
         lmbda:
-            Precision/regularization parameter for PC layers.
+            Weight decay (L2 regularization) coefficient.
 
         optimizer:
             Optimizer to use: SGD, ADAM, or ADAMW.
@@ -253,6 +271,8 @@ class GaussSeidelPCN(ModelFileMixin, dy.GaussSeidelPCNetwork):
 
         Hidden layers are reset for each batch and then settled using
         Gauss-Seidel dynamics.
+
+        @return Total settling energy accumulated over `steps`.
         """
 
         self._require_configured()

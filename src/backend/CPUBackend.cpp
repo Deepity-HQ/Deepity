@@ -1,7 +1,9 @@
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <deepity/backend/CPUBackend.h>
+#include <deepity/utils/ChunkSeed.h>
 #include <deepity/utils/Im2Col.h>
 #include <deepity/utils/MaxPool2D.h>
 
@@ -125,20 +127,15 @@ void CPUBackend::CopyToHost(float* hostDst, const float* deviceSrc, size_t numFl
 void CPUBackend::RandomizeNormal(float* buf, size_t n, float mean, float stddev,
                                  uint32_t seed) noexcept
 {
-  std::mt19937 seedGenerator(seed);
-  std::uniform_int_distribution<uint32_t> seedDist;
-
-  std::vector<uint32_t> seeds(omp_get_max_threads());
-  for (auto& s : seeds)
-    s = seedDist(seedGenerator);
-
-#pragma omp parallel if (!omp_in_parallel())
+  // One RNG per fixed-size chunk, seeded from (seed, chunk): the values don't depend on the thread count.
+  const ptrdiff_t chunks = (ptrdiff_t)((n + kRandomChunk - 1) / kRandomChunk);
+#pragma omp parallel for schedule(static) if (chunks > 1 && !omp_in_parallel())
+  for (ptrdiff_t c = 0; c < chunks; ++c)
   {
-    std::mt19937 rng(seeds[omp_get_thread_num()]);
+    std::mt19937 rng(ChunkSeed(seed, (size_t)c));
     std::normal_distribution<float> dist(mean, stddev);
-
-#pragma omp for
-    for (ptrdiff_t i = 0; i < (ptrdiff_t)n; ++i)
+    const size_t end = std::min(n, ((size_t)c + 1) * kRandomChunk);
+    for (size_t i = (size_t)c * kRandomChunk; i < end; ++i)
       buf[i] = dist(rng);
   }
 }
@@ -146,20 +143,15 @@ void CPUBackend::RandomizeNormal(float* buf, size_t n, float mean, float stddev,
 void CPUBackend::RandomizeUniform(float* buf, size_t n, float min, float max,
                                   uint32_t seed) noexcept
 {
-  std::mt19937 seedGenerator(seed);
-  std::uniform_int_distribution<uint32_t> seedDist;
-
-  std::vector<uint32_t> seeds(omp_get_max_threads());
-  for (auto& s : seeds)
-    s = seedDist(seedGenerator);
-
-#pragma omp parallel if (!omp_in_parallel())
+  // One RNG per fixed-size chunk, seeded from (seed, chunk): the values don't depend on the thread count.
+  const ptrdiff_t chunks = (ptrdiff_t)((n + kRandomChunk - 1) / kRandomChunk);
+#pragma omp parallel for schedule(static) if (chunks > 1 && !omp_in_parallel())
+  for (ptrdiff_t c = 0; c < chunks; ++c)
   {
-    std::mt19937 rng(seeds[omp_get_thread_num()]);
+    std::mt19937 rng(ChunkSeed(seed, (size_t)c));
     std::uniform_real_distribution<float> dist(min, max);
-
-#pragma omp for
-    for (ptrdiff_t i = 0; i < (ptrdiff_t)n; ++i)
+    const size_t end = std::min(n, ((size_t)c + 1) * kRandomChunk);
+    for (size_t i = (size_t)c * kRandomChunk; i < end; ++i)
       buf[i] = dist(rng);
   }
 }

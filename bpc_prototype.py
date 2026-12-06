@@ -56,7 +56,9 @@ class BPC:
 
     def init_states(self, x0, x_top=None, bottom_up=True):
         """Feedforward sweep (bottom-up) when disc weights are active, else a top-down sweep."""
-        B = len(x0 if x0 is not None else x_top)
+        ref = x0 if x0 is not None else x_top
+        assert ref is not None
+        B = len(ref)
         x = [np.zeros((B, s), np.float32) for s in SIZES]
         if x0 is not None: x[0] = x0
         if x_top is not None: x[-1] = x_top
@@ -72,7 +74,7 @@ class BPC:
 
     def errors(self, x):
         n = len(SIZES) - 1
-        a_up, e_up, a_dn, e_dn = [], [None] * (n + 1), [], [None] * (n + 1)
+        a_up, e_up, a_dn, e_dn = [], [np.zeros(0, np.float32)] * (n + 1), [], [np.zeros(0, np.float32)] * (n + 1)  # filled below
         for i in range(n):
             a, p = self.up(i, x[i]); a_up.append(a); e_up[i + 1] = self.ad * (x[i + 1] - p)
             a, p = self.dn(i, x[i + 1]); a_dn.append(a); e_dn[i] = self.ag * (x[i] - p)
