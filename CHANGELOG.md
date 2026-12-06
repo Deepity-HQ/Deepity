@@ -101,6 +101,8 @@ earlier history.
 
 ### Fixed
 
+- Random weight initialization no longer depends on the OpenMP thread count. The CPU backend drew one random stream per thread, so the same `seed` gave different weights on a 4-core laptop and a 48-core node. The buffer is now filled in fixed 4096-element chunks, each seeded from the seed and its chunk index. `tests/pyThreadCountSeedVerify.py` checks 1, 2, 3 and 7 threads. A given seed now produces different numbers than in earlier versions, so seeded results from before this change can't be reproduced.
+
 - `GaussSeidelPCN` had no terminal layer, so its last Linear's output width never existed: `predict` returned the previous layer's prediction (a hidden-width array) and `train_step` clamped `Y` into a buffer of the wrong width. It now adds the terminal layer like every other dense network, so `predict` returns the last Linear's output. `export_onnx` no longer drops the last layer for it, and `train_step`, `predict` and `train_step_with_projection` reject a wrongly sized `X` or `Y`. Results from earlier `GaussSeidelPCN` runs are not comparable.
 
 - `ModelIO::Load()` and `LoadCheckpoint()` silently skipped a tensor missing from the file, leaving random weights. They now throw, naming the tensor. (A file marked as an inference artifact may still lack Psi, and empty tensors are never written.)
