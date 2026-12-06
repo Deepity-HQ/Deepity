@@ -470,7 +470,8 @@ class SequentialPCN(ModelFileMixin, dy.DiscriminativePCNetwork):
                     ),
                 )
 
-        self.set_learning_rate(prior_lr)
+        if prior_lr is not None:
+            self.set_learning_rate(prior_lr)
 
         console.print(
             "\n[bold green]✓ I_avg Training complete.[/bold green]\n"
