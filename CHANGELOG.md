@@ -14,6 +14,8 @@ earlier history.
 
 ### Added
 
+- CMake option `DEEPITY_BUILD_BENCHMARKS` (default ON). OFF skips fetching Google Benchmark and building `ActivationBenchmark`, `GflopsBenchmark` and `ReadmeBenchmark`. The Windows CI job turns it off.
+
 - Bidirectional predictive coding (Oliviers, Tang and Bogacz, arXiv 2505.23415) as an opt-in `FullPCN` extra: `configure(use_bpc=True, bpc_alpha_gen=..., bpc_alpha_disc=..., bpc_input_activation=...)`. Every layer also learns top-down weights, so one network classifies (`predict`) and generates (`generate(labels)`). It replaces DKP feedback, is CPU float32/float64 only, and cannot combine with muPC scaling, residual connections, ePC or cross-entropy. Off by default: no extra buffers, no extra random draws, and model files are unchanged. `tests/tBidirectionalPCVerify.cpp` checks every weight and state gradient against finite differences.
 
 - `SequentialPCN(..., device="cuda")`, and a `DiscriminativePCNetwork(batch_size, device)` binding. `tests/pyGpuCheckpointVerify.py` covers it (not yet run on a GPU).
@@ -70,6 +72,8 @@ earlier history.
 - GPU networks can write and load weights and checkpoints: layers expose `DeviceStateBackend()` and `ModelIO` stages device tensors and Adam step counters through the backend (`CopyCounterToHost`/`CopyCounterFromHost` are new). Untested on a GPU so far. Simple networks on a GPU no longer return an empty state dict.
 
 ### Changed
+
+- FullPCNetwork and FullPCNetworkT no longer compute mu twice in the first settling step. `ProjectForward()` marks each layer's mu as fresh and the first `CalculateState()` reuses it. Results are bit-identical; weight updates, state updates, clamping and resets clear the mark.
 
 - `ConvolutionalPCN` and `SimpleConvolutionalPCN` now add the output layer `Convolution(0, 1, 1)` themselves when the architecture does not end with one. Before, a network without it built and trained without error but `predict` returned the last layer's input-shaped state. They also raise a `ValueError` at construction when a kernel is larger than its input, and `train_step`, `predict` and their `_with_projection` variants on both conv networks reject a wrongly sized `X` or `Y` instead of silently truncating it. A model file saved from a network that lacked the output layer no longer loads.
 

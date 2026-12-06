@@ -5,6 +5,7 @@
 #include "deepity/utils/QuantFormat.h"
 #include "deepity/utils/RandomizeDistribution.h"
 #include <cstring>
+#include <utility>
 #include <hwy/base.h>
 
 namespace Deep
@@ -180,6 +181,7 @@ template <typename T, typename AccumT>
 void FullPCLayerT<T, AccumT>::RandomizeWeights(std::mt19937& seedGenerator,
                                                const char* distribution) noexcept
 {
+  muFresh = false;
   if (nextSize == 0)
     return;
 
@@ -301,7 +303,7 @@ AccumT FullPCLayerT<T, AccumT>::CalculateState(bool needEnergy) noexcept
   if (layerBelow == nullptr)
   {
     backend->Zero(e, N);
-    if (nextSize > 0)
+    if (nextSize > 0 && !std::exchange(muFresh, false))
       ComputeMuOnly();
     return useBidirectional ? ComputeDownError(needEnergy) : AccumT(0);
   }
@@ -326,7 +328,7 @@ AccumT FullPCLayerT<T, AccumT>::CalculateState(bool needEnergy) noexcept
     backend->ComputeError(e, z, layerBelow->mu, N);
   }
 
-  if (nextSize > 0)
+  if (nextSize > 0 && !std::exchange(muFresh, false))
     ComputeMuOnly();
 
   if (useBidirectional)
@@ -386,6 +388,7 @@ void FullPCLayerT<T, AccumT>::ComputeMuOnly() noexcept
 
 template <typename T, typename AccumT> void FullPCLayerT<T, AccumT>::UpdateState() noexcept
 {
+  muFresh = false;
   size_t N = (size_t)batchSize * size;
 
   if (isClamped)
@@ -464,6 +467,7 @@ template <typename T, typename AccumT> void FullPCLayerT<T, AccumT>::UpdateState
 
 template <typename T, typename AccumT> void FullPCLayerT<T, AccumT>::UpdateWeights() noexcept
 {
+  muFresh = false;
   if (layerAbove == nullptr || nextSize == 0)
     return;
 
@@ -804,6 +808,7 @@ template <typename T, typename AccumT> void FullPCLayerT<T, AccumT>::DirectFeedb
 
 template <typename T, typename AccumT> void FullPCLayerT<T, AccumT>::ReconstructBelief() noexcept
 {
+  muFresh = false;
   if (layerBelow == nullptr)
     return;
 
@@ -867,6 +872,7 @@ void FullPCLayerT<T, AccumT>::ClampState(const std::vector<T>& inputData) noexce
   backend->CopyFromHost(z, inputData.data(), copyElements);
   isClamped = true;
   muCacheValid = false;
+  muFresh = false;
 }
 
 template <typename T, typename AccumT> void FullPCLayerT<T, AccumT>::UnclampState() noexcept
@@ -876,6 +882,7 @@ template <typename T, typename AccumT> void FullPCLayerT<T, AccumT>::UnclampStat
 
 template <typename T, typename AccumT> void FullPCLayerT<T, AccumT>::ResetState() noexcept
 {
+  muFresh = false;
   size_t N = (size_t)batchSize * size;
   backend->Zero(z, N);
   backend->Zero(e, N);
