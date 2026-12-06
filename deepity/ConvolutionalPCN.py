@@ -7,7 +7,7 @@ from ._backend import dy
 from ._serialization import ModelFileMixin
 from ._interop import InputArray, to_numpy
 from .layer import Activation, Convolution, Layer
-from .utils import _fit_with_progress
+from .utils import _fit_with_progress, _with_conv_sink
 
 
 class ConvolutionalPCN(ModelFileMixin, dy.ConvPCNetwork):
@@ -50,6 +50,7 @@ class ConvolutionalPCN(ModelFileMixin, dy.ConvPCNetwork):
         self._lambda: Optional[float] = None
 
         self._validate_architecture()
+        self.architecture = _with_conv_sink(self.architecture, self.input_shape, "ConvolutionalPCN")
 
         super().__init__(batch_size, device)  # pyright: ignore[reportCallIssue]
 

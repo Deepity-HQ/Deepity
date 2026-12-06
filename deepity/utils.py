@@ -16,6 +16,35 @@ from rich.progress import (
 )
 
 
+def _with_conv_sink(architecture, input_shape, name: str):
+    """Checks every convolution's output size and returns the architecture ending in the output
+    layer Convolution(0, 1, 1) that holds the network's predictions, adding it if the user left it out."""
+    from .layer import Convolution
+
+    _, height, width = input_shape
+    count = 0
+
+    for layer in architecture:
+        if not isinstance(layer, Convolution):
+            continue
+
+        if layer.out_channels == 0:
+            return architecture
+
+        count += 1
+        height = (height + 2 * layer.pad_h - layer.kernel_h) // layer.stride_h + 1
+        width = (width + 2 * layer.pad_w - layer.kernel_w) // layer.stride_w + 1
+
+        if height < 1 or width < 1:
+            raise ValueError(
+                f"{name}: convolution {count} (kernel {layer.kernel_h}x{layer.kernel_w}, stride "
+                f"{layer.stride_h}x{layer.stride_w}, padding {layer.pad_h}x{layer.pad_w}) is larger than "
+                f"its input, so the output would be empty."
+            )
+
+    return (*architecture, Convolution(0, 1, 1))
+
+
 def _fit_with_progress(
     net,
     X: npt.NDArray[np.float32],

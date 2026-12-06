@@ -1819,6 +1819,8 @@ void bind_networks(nb::module_& m)
           {
             std::vector<float> xvec(x.data(), x.data() + x.size());
             std::vector<float> yvec(y.data(), y.data() + y.size());
+            RequireLayerSize("x", xvec.size(), *self.GetLayers().front());
+            RequireLayerSize("y", yvec.size(), *self.GetTerminalLayer());
             return self.TrainStep(xvec, yvec, steps);
           },
           nb::arg("x"),
@@ -1832,6 +1834,7 @@ void bind_networks(nb::module_& m)
           [](Deep::ConvPCNetwork& self, FloatArray x, int steps)
           {
             std::vector<float> xvec(x.data(), x.data() + x.size());
+            RequireLayerSize("x", xvec.size(), *self.GetLayers().front());
             std::vector<float> result = self.Predict(xvec, steps);
             Deep::ConvPCLayer* terminal = self.GetTerminalLayer();
             return CopyToNewArray(
@@ -1888,12 +1891,33 @@ void bind_networks(nb::module_& m)
              return "<ConvPCNetwork layers=" + std::to_string(self.GetLayers().size()) +
                     " batch_size=" + std::to_string(self.GetBatchSize()) + ">";
            })
-      .def("train_step_with_projection", &Deep::ConvPCNetwork::TrainStepWithProjection,
-           "Same as train_step(), but initializes every layer's beliefs via "
-           "a forward projection pass first.")
-      .def("predict_with_projection", &Deep::ConvPCNetwork::PredictWithProjection,
-           "Same as predict(), but initializes every layer's beliefs via a "
-           "forward projection pass first.")
+      .def(
+          "train_step_with_projection",
+          [](Deep::ConvPCNetwork& self, FloatArray x, FloatArray y, int steps)
+          {
+            std::vector<float> xvec(x.data(), x.data() + x.size());
+            std::vector<float> yvec(y.data(), y.data() + y.size());
+            RequireLayerSize("x", xvec.size(), *self.GetLayers().front());
+            RequireLayerSize("y", yvec.size(), *self.GetTerminalLayer());
+            return self.TrainStepWithProjection(xvec, yvec, steps);
+          },
+          nb::arg("x"),
+          nb::arg("y"),
+          nb::arg("steps"),
+          "Same as train_step(), but initializes every layer's beliefs via "
+          "a forward projection pass first.")
+      .def(
+          "predict_with_projection",
+          [](Deep::ConvPCNetwork& self, FloatArray x, int steps)
+          {
+            std::vector<float> xvec(x.data(), x.data() + x.size());
+            RequireLayerSize("x", xvec.size(), *self.GetLayers().front());
+            return self.PredictWithProjection(xvec, steps);
+          },
+          nb::arg("x"),
+          nb::arg("steps"),
+          "Same as predict(), but initializes every layer's beliefs via a "
+          "forward projection pass first.")
       .def("project_forward", &Deep::ConvPCNetwork::ProjectForward,
            "Seeds hidden layers from a genuine forward pass through current "
            "weights, instead of zero-init. Call after clamp_input(), before "
@@ -2017,6 +2041,8 @@ void bind_networks(nb::module_& m)
           {
             std::vector<float> xvec(x.data(), x.data() + x.size());
             std::vector<float> yvec(y.data(), y.data() + y.size());
+            RequireLayerSize("x", xvec.size(), *self.GetLayers().front());
+            RequireLayerSize("y", yvec.size(), *self.GetTerminalLayer());
             return self.TrainStep(xvec, yvec, steps);
           },
           nb::arg("x"),
@@ -2030,6 +2056,7 @@ void bind_networks(nb::module_& m)
           [](Deep::SimpleConvPCNetwork& self, FloatArray x, int steps)
           {
             std::vector<float> xvec(x.data(), x.data() + x.size());
+            RequireLayerSize("x", xvec.size(), *self.GetLayers().front());
             std::vector<float> result = self.Predict(xvec, steps);
             Deep::SimpleConvPCLayer* terminal = self.GetTerminalLayer();
             return CopyToNewArray(
@@ -2088,12 +2115,33 @@ void bind_networks(nb::module_& m)
              return "<SimpleConvPCNetwork layers=" + std::to_string(self.GetLayers().size()) +
                     " batch_size=" + std::to_string(self.GetBatchSize()) + ">";
            })
-      .def("train_step_with_projection", &Deep::SimpleConvPCNetwork::TrainStepWithProjection,
-           "Same as train_step(), but initializes every layer's beliefs via "
-           "a forward projection pass first.")
-      .def("predict_with_projection", &Deep::SimpleConvPCNetwork::PredictWithProjection,
-           "Same as predict(), but initializes every layer's beliefs via a "
-           "forward projection pass first.")
+      .def(
+          "train_step_with_projection",
+          [](Deep::SimpleConvPCNetwork& self, FloatArray x, FloatArray y, int steps)
+          {
+            std::vector<float> xvec(x.data(), x.data() + x.size());
+            std::vector<float> yvec(y.data(), y.data() + y.size());
+            RequireLayerSize("x", xvec.size(), *self.GetLayers().front());
+            RequireLayerSize("y", yvec.size(), *self.GetTerminalLayer());
+            return self.TrainStepWithProjection(xvec, yvec, steps);
+          },
+          nb::arg("x"),
+          nb::arg("y"),
+          nb::arg("steps"),
+          "Same as train_step(), but initializes every layer's beliefs via "
+          "a forward projection pass first.")
+      .def(
+          "predict_with_projection",
+          [](Deep::SimpleConvPCNetwork& self, FloatArray x, int steps)
+          {
+            std::vector<float> xvec(x.data(), x.data() + x.size());
+            RequireLayerSize("x", xvec.size(), *self.GetLayers().front());
+            return self.PredictWithProjection(xvec, steps);
+          },
+          nb::arg("x"),
+          nb::arg("steps"),
+          "Same as predict(), but initializes every layer's beliefs via a "
+          "forward projection pass first.")
       .def("project_forward", &Deep::SimpleConvPCNetwork::ProjectForward,
            "Seeds hidden layers from a genuine forward pass through current "
            "weights, instead of zero-init. Call after clamp_input(), before "

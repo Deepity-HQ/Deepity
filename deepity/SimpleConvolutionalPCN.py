@@ -4,7 +4,7 @@ from ._backend import dy
 from ._serialization import ModelFileMixin
 from ._interop import InputArray, to_numpy
 from .layer import Layer, Convolution, Activation
-from .utils import _fit_with_progress
+from .utils import _fit_with_progress, _with_conv_sink
 from typing import Optional
 import numpy as np
 import numpy.typing as npt
@@ -40,6 +40,7 @@ class SimpleConvolutionalPCN(ModelFileMixin, dy.SimpleConvPCNetwork):
         self._configured = False
 
         self._validate_architecture()
+        self.architecture = _with_conv_sink(self.architecture, self.input_shape, "SimpleConvolutionalPCN")
 
     def _validate_architecture(self) -> None:
         if not self.architecture:

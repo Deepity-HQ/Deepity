@@ -71,6 +71,8 @@ earlier history.
 
 ### Changed
 
+- `ConvolutionalPCN` and `SimpleConvolutionalPCN` now add the output layer `Convolution(0, 1, 1)` themselves when the architecture does not end with one. Before, a network without it built and trained without error but `predict` returned the last layer's input-shaped state. They also raise a `ValueError` at construction when a kernel is larger than its input, and `train_step`, `predict` and their `_with_projection` variants on both conv networks reject a wrongly sized `X` or `Y` instead of silently truncating it. A model file saved from a network that lacked the output layer no longer loads.
+
 - `SimplePCN.train_step` and `SequentialPCN.train_step` now run the C++ training step instead of a Python copy of the settling loop, which brings the denormal guard. Weights and `predict` outputs are bit-identical to before. The returned energy is now the last settling step's energy (`SimplePCN`) or the energy after the update (`SequentialPCN`), not a sum over all steps. `train_step` with `steps < 1` raises. `DiscriminativePCNetwork::TrainStep` now also updates precision, as `SequentialPCN` always did through Python.
 
 - Weight distribution strings (`dist=` on `configure()` and `randomize_weights()`, `distribution` on the C++ networks) are now validated. Only `"normal"`, `"normal(mean,std)"` and `"uniform(min,max)"` are accepted; anything else, including a bare `"uniform"` or a typo, raises `ValueError` (`std::invalid_argument` in C++). It used to fall back silently to the default normal initialization.
