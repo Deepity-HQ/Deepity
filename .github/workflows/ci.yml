@@ -127,7 +127,9 @@ jobs:
 
   build-and-test-windows:
     name: build-and-test (windows, clang)
-    runs-on: windows-latest
+    # windows-2022, not windows-latest: the latest image's Visual Studio 18 STL needs Clang 22 or newer,
+    # and choco installs 20.x. See build-wheels' matrix for the other reason.
+    runs-on: windows-2022
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
