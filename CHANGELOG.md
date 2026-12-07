@@ -73,6 +73,8 @@ earlier history.
 
 ### Changed
 
+- `FullPCLayer` uses the fused `FusedActivationDerivativeMultiplyFromPreact` kernel in place of a derivative pass followed by a multiply pass (4 sites). Results are bit-identical for tanh, sigmoid, ReLU and GELU across plain, iPC, momentum and residual runs.
+
 - FullPCNetwork and FullPCNetworkT no longer compute mu twice in the first settling step. `ProjectForward()` marks each layer's mu as fresh and the first `CalculateState()` reuses it. Results are bit-identical; weight updates, state updates, clamping and resets clear the mark.
 
 - `ConvolutionalPCN` and `SimpleConvolutionalPCN` now add the output layer `Convolution(0, 1, 1)` themselves when the architecture does not end with one. Before, a network without it built and trained without error but `predict` returned the last layer's input-shaped state. They also raise a `ValueError` at construction when a kernel is larger than its input, and `train_step`, `predict` and their `_with_projection` variants on both conv networks reject a wrongly sized `X` or `Y` instead of silently truncating it. A model file saved from a network that lacked the output layer no longer loads.

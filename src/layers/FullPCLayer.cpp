@@ -326,8 +326,7 @@ void FullPCLayer::UpdateState() noexcept
       // through W, not via f'(z). It goes into derivScratch, never mu itself (see derivScratch's
       // doc comment).
       ActivationType dType = ToDerivativeType(activationType);
-      backend->ActivationDerivativeInto(dType, derivScratch, preact, Nout);
-      backend->MultiplyInto(feedbackError, e_above, derivScratch, Nout);
+      backend->FusedActivationDerivativeMultiplyFromPreact(feedbackError, e_above, preact, dType, Nout);
 
       backend->MatMul(
           /*transA=*/false,
@@ -383,8 +382,7 @@ void FullPCLayer::UpdateWeights() noexcept
   // UpdateState() call -- see UpdateState()'s own comment on why mu
   // itself must never hold this.
   ActivationType dType = ToDerivativeType(activationType);
-  backend->ActivationDerivativeInto(dType, derivScratch, preact, Nout);
-  backend->MultiplyInto(feedbackError, e_above, derivScratch, Nout);
+  backend->FusedActivationDerivativeMultiplyFromPreact(feedbackError, e_above, preact, dType, Nout);
   const float* local_grad = feedbackError;
 
   switch (opt)
@@ -534,8 +532,7 @@ void FullPCLayer::DirectFeedbackUpdate() noexcept
   {
     size_t Nout = (size_t)batchSize * nextSize;
     ActivationType dType = ToDerivativeType(activationType);
-    backend->ActivationDerivativeInto(dType, derivScratch, preact, Nout);
-    backend->MultiplyInto(proj, proj, derivScratch, Nout);
+    backend->FusedActivationDerivativeMultiplyFromPreact(proj, proj, preact, dType, Nout);
   }
 
   // No optimizer decays this raw GEMM accumulate, so it gets its own 1-lmbda decay or W drifts
@@ -583,8 +580,7 @@ void FullPCLayer::ComputeAdjoint(const float* adjointAbove, float adjointAboveSc
   // f'(z). Unlike UpdateState() the result is stored in `adjoint` so the layer below can read it
   // as its incoming signal (the "global via AD" chain, not a one-hop message).
   ActivationType dType = ToDerivativeType(activationType);
-  backend->ActivationDerivativeInto(dType, derivScratch, preact, Nout);
-  backend->MultiplyInto(feedbackError, adjointAbove, derivScratch, Nout);
+  backend->FusedActivationDerivativeMultiplyFromPreact(feedbackError, adjointAbove, preact, dType, Nout);
 
   backend->MatMul(
       /*transA=*/false,
