@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <hwy/base.h>
+#include <utility>
 
 namespace Deep
 {
@@ -177,6 +178,7 @@ template <typename T, typename AccumT>
 void ConvPCLayerT<T, AccumT>::RandomizeWeights(std::mt19937& seedGenerator,
                                                const char* distribution) noexcept
 {
+  muFresh = false;
   if (outChannels == 0)
     return;
 
@@ -203,7 +205,7 @@ AccumT ConvPCLayerT<T, AccumT>::CalculateState(bool needEnergy) noexcept
     AccumT totalEnergy(0);
     if (needEnergy)
       totalEnergy = AccumT(-0.5) * AccumT(batchSize) * backend->Sum(log_p, ownSize);
-    if (outChannels > 0)
+    if (outChannels > 0 && !std::exchange(muFresh, false))
       ComputeMuOnly();
     return totalEnergy;
   }
@@ -215,7 +217,7 @@ AccumT ConvPCLayerT<T, AccumT>::CalculateState(bool needEnergy) noexcept
   else
     backend->ComputePrecisionWeightedError(e, z, layerBelow->mu, p, batchSize, ownSize);
 
-  if (outChannels > 0)
+  if (outChannels > 0 && !std::exchange(muFresh, false))
     ComputeMuOnly();
 
   return totalEnergy;
@@ -267,6 +269,7 @@ template <typename T, typename AccumT> void ConvPCLayerT<T, AccumT>::ComputeMuOn
 
 template <typename T, typename AccumT> void ConvPCLayerT<T, AccumT>::UpdateState() noexcept
 {
+  muFresh = false;
   size_t ownSize = (size_t)inChannels * inHeight * inWidth;
   size_t ownStateSize = (size_t)batchSize * ownSize;
   size_t colCols = (outChannels > 0) ? (size_t)outHeight * outWidth : 0;
@@ -314,6 +317,7 @@ template <typename T, typename AccumT> void ConvPCLayerT<T, AccumT>::UpdateState
 
 template <typename T, typename AccumT> void ConvPCLayerT<T, AccumT>::UpdateWeights() noexcept
 {
+  muFresh = false;
   if (layerAbove == nullptr || outChannels == 0)
     return;
 
@@ -400,6 +404,7 @@ template <typename T, typename AccumT> void ConvPCLayerT<T, AccumT>::UpdatePreci
 
 template <typename T, typename AccumT> void ConvPCLayerT<T, AccumT>::ResetState() noexcept
 {
+  muFresh = false;
   size_t ownStateSize = (size_t)batchSize * inChannels * inHeight * inWidth;
   backend->Zero(z, ownStateSize);
 }
@@ -412,6 +417,7 @@ void ConvPCLayerT<T, AccumT>::ClampState(const std::vector<T>& inputData) noexce
   backend->CopyFromHost(z, inputData.data(), copyElems);
   isClamped = true;
   muCacheValid = false;
+  muFresh = false;
 }
 
 template <typename T, typename AccumT> void ConvPCLayerT<T, AccumT>::UnclampState() noexcept

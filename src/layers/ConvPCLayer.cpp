@@ -4,6 +4,7 @@
 #include <deepity/utils/LayerBindHelpers.h>
 #include <deepity/utils/Optimize.h>
 #include <deepity/utils/RandomizeDistribution.h>
+#include <utility>
 
 namespace Deep
 {
@@ -195,6 +196,7 @@ template <typename ArenaT> void ConvPCLayer::BindMemory(ArenaT& arena)
 
 void ConvPCLayer::RandomizeWeights(std::mt19937& seedGenerator, const char* distribution) noexcept
 {
+  muFresh = false;
   if (outChannels == 0)
     return;
 
@@ -228,7 +230,7 @@ float ConvPCLayer::CalculateState(bool needEnergy) noexcept
     float totalEnergy = 0.0f;
     if (needEnergy)
       totalEnergy = -0.5f * (float)batchSize * backend->Sum(log_p, ownSize);
-    if (outChannels > 0)
+    if (outChannels > 0 && !std::exchange(muFresh, false))
       ComputeMuOnly();
     return totalEnergy;
   }
@@ -240,7 +242,7 @@ float ConvPCLayer::CalculateState(bool needEnergy) noexcept
   else
     backend->ComputePrecisionWeightedError(e, z, layerBelow->mu, p, batchSize, ownSize);
 
-  if (outChannels > 0)
+  if (outChannels > 0 && !std::exchange(muFresh, false))
     ComputeMuOnly();
 
   return totalEnergy;
@@ -336,6 +338,7 @@ void ConvPCLayer::ComputeMuOnly() noexcept
 
 void ConvPCLayer::UpdateState() noexcept
 {
+  muFresh = false;
   size_t ownSize = (size_t)inChannels * inHeight * inWidth;
   size_t ownStateSize = (size_t)batchSize * ownSize;
   size_t colCols = (outChannels > 0) ? (size_t)outHeight * outWidth : 0;
@@ -427,6 +430,7 @@ void ConvPCLayer::UpdateState() noexcept
 
 void ConvPCLayer::UpdateWeights() noexcept
 {
+  muFresh = false;
   if (layerAbove == nullptr || outChannels == 0)
     return;
 
@@ -639,6 +643,7 @@ void ConvPCLayer::PrepareConvWorkspace() noexcept
 
 void ConvPCLayer::ResetState() noexcept
 {
+  muFresh = false;
   size_t ownStateSize = (size_t)batchSize * inChannels * inHeight * inWidth;
   backend->Zero(z, ownStateSize);
 }
@@ -650,6 +655,7 @@ void ConvPCLayer::ClampState(const std::vector<float>& inputData) noexcept
   backend->CopyFromHost(z, inputData.data(), copyFloats);
   isClamped = true;
   muCacheValid = false;
+  muFresh = false;
 }
 
 void ConvPCLayer::UnclampState() noexcept

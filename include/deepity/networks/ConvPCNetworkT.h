@@ -199,6 +199,7 @@ public:
     for (size_t i = 0; i + 1 < layers.size(); ++i)
     {
       layers[i]->ComputeMuOnly();
+      layers[i]->MarkMuFresh(); // the first CalculateState() reuses this mu
 
       if (layers[i + 1]->IsClamped())
         continue;

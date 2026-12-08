@@ -751,6 +751,7 @@ template <typename T, typename AccumT> void FullPCLayerT<T, AccumT>::UpdateDownW
 
 template <typename T, typename AccumT> void FullPCLayerT<T, AccumT>::DirectFeedbackUpdate() noexcept
 {
+  muFresh = false;
   if (FeedbackOff() || layerAbove == nullptr || layerAbove->GetDirectFeedbackWeights() == nullptr)
     return;
 

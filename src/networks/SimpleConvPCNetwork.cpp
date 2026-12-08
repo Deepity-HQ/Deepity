@@ -260,6 +260,7 @@ void SimpleConvPCNetwork::ProjectForward() noexcept
   for (size_t i = 0; i + 1 < layers.size(); ++i)
   {
     layers[i]->ComputeMuOnly();
+    layers[i]->MarkMuFresh(); // the first CalculateState() reuses this mu
 
     // Don't overwrite an already-clamped layer's target with a
     // forward-projected guess.
