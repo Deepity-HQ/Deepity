@@ -2,6 +2,7 @@
 #include <deepity/backend/CPUBackend.h>
 #include <deepity/layers/SimpleConvPCLayer.h>
 #include <deepity/utils/LayerBindHelpers.h>
+#include <deepity/utils/LayerError.h>
 #include <deepity/utils/Optimize.h>
 #include <deepity/utils/RandomizeDistribution.h>
 #include <utility>
@@ -66,6 +67,8 @@ size_t SimpleConvPCLayer::GetRequiredFloats() const noexcept
   size_t ownStateSize = (size_t)batchSize * ownSize;
 
   total += pad16(ownStateSize) * 3; // z, e, dz_dt
+  if (outChannels == 0)
+    total += pad16(batchSize); // rowEnergies
 
   if (outChannels > 0)
   {
@@ -109,6 +112,11 @@ template <typename ArenaT> void SimpleConvPCLayer::BindMemory(ArenaT& arena)
   ArenaZero<ArenaT>(backend.get(), z, ownStateSize);
   ArenaZero<ArenaT>(backend.get(), e, ownStateSize);
   ArenaZero<ArenaT>(backend.get(), dz_dt, ownStateSize);
+  if (outChannels == 0)
+  {
+    rowEnergies = arena.AllocateFloats(batchSize);
+    ArenaZero<ArenaT>(backend.get(), rowEnergies, batchSize);
+  }
 
   if (outChannels > 0)
   {
@@ -201,11 +209,8 @@ float SimpleConvPCLayer::CalculateState(bool needEnergy) noexcept
     return 0.0f;
   }
 
-  float totalEnergy = 0.0f;
-  if (needEnergy)
-    totalEnergy = backend->ComputeErrorAndEnergy(e, z, layerBelow->mu, ownStateSize);
-  else
-    backend->ComputeError(e, z, layerBelow->mu, ownStateSize);
+  const float totalEnergy = ComputeLayerError(*backend, useCrossEntropy, needEnergy, e, z, layerBelow->mu,
+                                              (size_t)batchSize, ownSize, rowEnergies);
 
   if (outChannels > 0 && !std::exchange(muFresh, false))
     ComputeMuOnly();

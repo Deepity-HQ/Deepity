@@ -165,6 +165,7 @@ class GaussSeidelPCN(ModelFileMixin, dy.GaussSeidelPCNetwork):
         lmbda: float = 1e-2,
         optimizer: str = "SGD",
         center_weights: bool = False,
+        use_cross_entropy: bool = False,
     ) -> "GaussSeidelPCN":
         """
         Configure the network and build its backend layers.
@@ -185,6 +186,10 @@ class GaussSeidelPCN(ModelFileMixin, dy.GaussSeidelPCNetwork):
 
         center_weights:
             Re-center each layer's W rows after every weight update.
+
+        use_cross_entropy:
+            Use softmax cross-entropy error on the output layer instead of squared error. See
+            set_use_cross_entropy().
         """
         if self._configured or len(self.layers):  # a failed first attempt leaves its layers behind
             raise RuntimeError("configure() was already called, or failed part-way: its structure is fixed once built. Build a new network, or use the set_* methods.")
@@ -206,11 +211,12 @@ class GaussSeidelPCN(ModelFileMixin, dy.GaussSeidelPCNetwork):
 
         self._configured = True
         self.set_center_weights(center_weights)
+        self.set_use_cross_entropy(use_cross_entropy)
 
         return self
 
     def _current_hyperparameters(self) -> dict:
-        return {"learning_rate": self._learning_rate, "inference_rate": self._inference_rate, "lmbda": self._lambda, "optimizer": self._optimizer, "center_weights": self._center_weights}
+        return {"learning_rate": self._learning_rate, "inference_rate": self._inference_rate, "lmbda": self._lambda, "optimizer": self._optimizer, "center_weights": self._center_weights, "use_cross_entropy": getattr(self, "_use_cross_entropy", False)}
 
     def _require_configured(self) -> None:
         if not self._configured:
@@ -218,6 +224,14 @@ class GaussSeidelPCN(ModelFileMixin, dy.GaussSeidelPCNetwork):
                 "The network must be configured before use. "
                 "Call net.configure(...) first."
             )
+
+    def set_use_cross_entropy(self, enabled: bool) -> None:
+        """Use softmax cross-entropy error on the output layer: the error is target - softmax(output)
+        instead of target - output. Use it for classification. The layer's precision, if the class
+        has one, is held at 1 while it is on."""
+        self._require_configured()
+        super().set_use_cross_entropy(enabled)
+        self._use_cross_entropy = enabled
 
     def set_optimizer(self, optimizer: str) -> None:
         """Set the optimizer: SGD, ADAM, or ADAMW."""

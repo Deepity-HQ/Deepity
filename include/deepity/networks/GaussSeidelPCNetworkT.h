@@ -140,6 +140,14 @@ public:
     }
   }
 
+  /// @brief Uses softmax cross-entropy error on the terminal layer only: its error becomes
+  /// z - softmax(mu below) instead of z - mu. Off by default. The energy then is a log-loss, not
+  /// comparable with the squared-error energy.
+  void SetUseCrossEntropy(bool enabled) noexcept
+  {
+    GetTerminalLayer()->SetCrossEntropy(enabled);
+  }
+
   GaussSeidelPCLayerT<T, AccumT>* GetTerminalLayer() noexcept
   {
     return layers.back().get();

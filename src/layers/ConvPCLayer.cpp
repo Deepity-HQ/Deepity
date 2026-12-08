@@ -2,6 +2,7 @@
 #include <deepity/backend/CPUBackend.h>
 #include <deepity/layers/ConvPCLayer.h>
 #include <deepity/utils/LayerBindHelpers.h>
+#include <deepity/utils/LayerError.h>
 #include <deepity/utils/Optimize.h>
 #include <deepity/utils/RandomizeDistribution.h>
 #include <utility>
@@ -67,6 +68,8 @@ size_t ConvPCLayer::GetRequiredFloats() const noexcept
 
   total += pad16(ownStateSize) * 3; // z, e, dz_dt
   total += pad16(ownSize) * 2;      // p, log_p
+  if (outChannels == 0)
+    total += pad16(batchSize); // rowEnergies
 
   if (outChannels > 0)
   {
@@ -127,6 +130,11 @@ template <typename ArenaT> void ConvPCLayer::BindMemory(ArenaT& arena)
   z = arena.AllocateFloats(ownStateSize);
   e = arena.AllocateFloats(ownStateSize);
   dz_dt = arena.AllocateFloats(ownStateSize);
+  if (outChannels == 0)
+  {
+    rowEnergies = arena.AllocateFloats(batchSize);
+    ArenaZero<ArenaT>(backend.get(), rowEnergies, batchSize);
+  }
   p = arena.AllocateFloats(ownSize);
   log_p = arena.AllocateFloats(ownSize);
 
@@ -236,7 +244,10 @@ float ConvPCLayer::CalculateState(bool needEnergy) noexcept
   }
 
   float totalEnergy = 0.0f;
-  if (needEnergy)
+  if (useCrossEntropy)
+    totalEnergy = ComputeLayerError(*backend, true, needEnergy, e, z, layerBelow->mu, (size_t)batchSize,
+                                    ownSize, rowEnergies);
+  else if (needEnergy)
     totalEnergy = backend->ComputePrecisionWeightedErrorAndEnergy(
         e, z, layerBelow->mu, p, batchSize, ownSize);
   else
@@ -615,9 +626,19 @@ void ConvPCLayer::UpdateWeights() noexcept
   }
 }
 
+void ConvPCLayer::SetCrossEntropy(bool enabled) noexcept
+{
+  useCrossEntropy = enabled;
+  if (!enabled || p == nullptr)
+    return;
+  const size_t ownSize = (size_t)inChannels * inHeight * inWidth;
+  backend->Fill(p, ownSize, 1.0f);
+  backend->Zero(log_p, ownSize);
+}
+
 void ConvPCLayer::UpdatePrecision() noexcept
 {
-  if (layerBelow == nullptr)
+  if (layerBelow == nullptr || useCrossEntropy)
     return;
 
   size_t ownSize = (size_t)inChannels * inHeight * inWidth;

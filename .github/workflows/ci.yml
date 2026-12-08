@@ -114,6 +114,12 @@ jobs:
           GOMP_SPINCOUNT: "0"
         run: python tests/pyTrimmedBuffersVerify.py
 
+      - name: Cross-entropy output error
+        env:
+          OMP_WAIT_POLICY: PASSIVE
+          GOMP_SPINCOUNT: "0"
+        run: python tests/pyCrossEntropyVerify.py
+
       - name: CLI and model cards
         env:
           OMP_WAIT_POLICY: PASSIVE

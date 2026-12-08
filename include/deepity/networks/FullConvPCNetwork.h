@@ -170,6 +170,8 @@ public:
   }
   void SetUseCrossEntropy(bool enabled) noexcept
   {
+    graphCaptured = false;
+    predictGraphCaptured = false;
     GetTerminalLayer()->SetCrossEntropy(enabled);
   }
   /// @see Goemaere et al., "ePC: Fast and Deep Predictive Coding in

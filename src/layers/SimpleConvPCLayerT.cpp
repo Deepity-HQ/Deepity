@@ -1,6 +1,7 @@
 #include "deepity/layers/SimpleConvPCLayerT.h"
 #include "deepity/backend/CPUBackendT.h"
 #include "deepity/utils/LayerBindHelpers.h"
+#include "deepity/utils/LayerError.h"
 #include "deepity/utils/Optimize.h"
 #include "deepity/utils/QuantFormat.h"
 #include "deepity/utils/RandomizeDistribution.h"
@@ -108,6 +109,7 @@ void SimpleConvPCLayerT<T, AccumT>::BindMemory(ArenaT& arena)
   z = arena.Allocate(ownStateSize);
   e = arena.Allocate(ownStateSize);
   dz_dt = arena.Allocate(ownStateSize);
+  rowEnergies.assign(batchSize, AccumT(0));
 
   backend->Zero(z, ownStateSize);
   backend->Zero(e, ownStateSize);
@@ -206,11 +208,8 @@ AccumT SimpleConvPCLayerT<T, AccumT>::CalculateState(bool needEnergy) noexcept
     return AccumT(0);
   }
 
-  AccumT totalEnergy(0);
-  if (needEnergy)
-    totalEnergy = backend->ComputeErrorAndEnergy(e, z, layerBelow->mu, ownStateSize);
-  else
-    backend->ComputeError(e, z, layerBelow->mu, ownStateSize);
+  const AccumT totalEnergy = ComputeLayerError(*backend, useCrossEntropy, needEnergy, e, z, layerBelow->mu,
+                                               (size_t)batchSize, ownSize, rowEnergies.data());
 
   if (outChannels > 0 && !std::exchange(muFresh, false))
     ComputeMuOnly();

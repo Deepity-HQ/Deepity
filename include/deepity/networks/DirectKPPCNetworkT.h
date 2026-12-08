@@ -175,6 +175,12 @@ public:
       layer->SetFeedbackRate(fl);
   }
 
+  /// @brief Uses softmax cross-entropy error on the terminal layer only. Off by default.
+  void SetUseCrossEntropy(bool enabled) noexcept
+  {
+    GetTerminalLayer()->SetCrossEntropy(enabled);
+  }
+
   DirectKPPCLayerT<T, AccumT>* GetTerminalLayer() noexcept
   {
     return layers.back().get();

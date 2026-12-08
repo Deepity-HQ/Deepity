@@ -177,7 +177,8 @@ public:
   /// @brief Uses softmax cross-entropy error on the terminal layer only. Off by default.
   void SetUseCrossEntropy(bool enabled) noexcept
   {
-    graphCaptured = false; // a captured graph bakes in rates, optimizers and the batched path
+    graphCaptured = false;
+    predictGraphCaptured = false;
     GetTerminalLayer()->SetCrossEntropy(enabled);
   }
 

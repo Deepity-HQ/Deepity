@@ -70,6 +70,15 @@ public:
   /// @brief Updates this layer's precision estimate from current
   /// prediction errors, using the configured precision rate (pr).
   void UpdatePrecision() noexcept;
+  /// @brief Makes this layer's error softmax(layerBelow's mu) - z instead of the precision-weighted
+  /// z - mu. Meant for the terminal layer only. Its precision is reset to 1 and no longer learned,
+  /// so the error and the gradient it sends down are exactly the softmax cross-entropy ones.
+  void SetCrossEntropy(bool enabled) noexcept;
+  /// @brief Returns whether the softmax cross-entropy error is enabled, see SetCrossEntropy().
+  bool GetCrossEntropy() const noexcept
+  {
+    return useCrossEntropy;
+  }
 
   void ClampState(const std::vector<T>& inputData) noexcept;
   void UnclampState() noexcept;
@@ -276,6 +285,8 @@ private:
 
   T* z = nullptr;
   T* e = nullptr;
+  bool useCrossEntropy = false; ///< Softmax cross-entropy error on this layer, see SetCrossEntropy().
+  std::vector<AccumT> rowEnergies; ///< Per-row energy scratch for the cross-entropy path, length batchSize.
   T* dz_dt = nullptr;
   T* p = nullptr;
   T* log_p = nullptr;

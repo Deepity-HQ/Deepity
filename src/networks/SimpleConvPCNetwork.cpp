@@ -211,6 +211,13 @@ std::vector<float> SimpleConvPCNetwork::Predict(const std::vector<float>& x, int
       CalculateState(false);
       UpdateState();
     }
+    // With cross-entropy the terminal would drift toward probabilities; report the logits it settles to.
+    if (inferenceSteps > 0 && GetTerminalLayer()->GetCrossEntropy())
+    {
+      auto* below = layers[layers.size() - 2].get();
+      below->ComputeMuOnly();
+      backend->Copy(GetTerminalLayer()->GetBeliefs(), below->GetMu(), below->GetBatchSize() * below->GetOutputSize());
+    }
   };
 
   if (device == DeviceType::DEVICE_GPU)

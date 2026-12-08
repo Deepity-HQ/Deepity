@@ -1,6 +1,7 @@
 #include "deepity/layers/ConvPCLayerT.h"
 #include "deepity/backend/CPUBackendT.h"
 #include "deepity/utils/LayerBindHelpers.h"
+#include "deepity/utils/LayerError.h"
 #include "deepity/utils/Optimize.h"
 #include "deepity/utils/QuantFormat.h"
 #include "deepity/utils/RandomizeDistribution.h"
@@ -108,6 +109,7 @@ void ConvPCLayerT<T, AccumT>::BindMemory(ArenaT& arena)
   z = arena.Allocate(ownStateSize);
   e = arena.Allocate(ownStateSize);
   dz_dt = arena.Allocate(ownStateSize);
+  rowEnergies.assign(batchSize, AccumT(0));
   p = arena.Allocate(ownSize);
   log_p = arena.Allocate(ownSize);
 
@@ -211,7 +213,10 @@ AccumT ConvPCLayerT<T, AccumT>::CalculateState(bool needEnergy) noexcept
   }
 
   AccumT totalEnergy(0);
-  if (needEnergy)
+  if (useCrossEntropy)
+    totalEnergy = ComputeLayerError(*backend, true, needEnergy, e, z, layerBelow->mu, (size_t)batchSize,
+                                    ownSize, rowEnergies.data());
+  else if (needEnergy)
     totalEnergy =
         backend->ComputePrecisionWeightedErrorAndEnergy(e, z, layerBelow->mu, p, batchSize, ownSize);
   else
@@ -393,9 +398,19 @@ template <typename T, typename AccumT> void ConvPCLayerT<T, AccumT>::UpdateWeigh
   }
 }
 
+template <typename T, typename AccumT> void ConvPCLayerT<T, AccumT>::SetCrossEntropy(bool enabled) noexcept
+{
+  useCrossEntropy = enabled;
+  if (!enabled || p == nullptr)
+    return;
+  const size_t ownSize = (size_t)inChannels * inHeight * inWidth;
+  backend->Fill(p, ownSize, AccumT(1));
+  backend->Zero(log_p, ownSize);
+}
+
 template <typename T, typename AccumT> void ConvPCLayerT<T, AccumT>::UpdatePrecision() noexcept
 {
-  if (layerBelow == nullptr)
+  if (layerBelow == nullptr || useCrossEntropy)
     return;
 
   size_t ownSize = (size_t)inChannels * inHeight * inWidth;

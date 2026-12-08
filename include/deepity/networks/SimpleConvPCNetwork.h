@@ -91,6 +91,18 @@ public:
     graphCapturedWithProjection = false;
   }
 
+  /// @brief Uses softmax cross-entropy error on the terminal layer only: its error becomes
+  /// z - softmax(mu below) instead of z - mu. Off by default. The energy then is a log-loss, not
+  /// comparable with the squared-error energy.
+  void SetUseCrossEntropy(bool enabled) noexcept
+  {
+    graphCaptured = false;
+    graphCapturedWithProjection = false;
+    predictGraphCaptured = false;
+    predictGraphCapturedWithProjection = false;
+    GetTerminalLayer()->SetCrossEntropy(enabled);
+  }
+
   /// @brief Returns the last layer (outChannels==0, the terminal one).
   SimpleConvPCLayer* GetTerminalLayer() noexcept
   {

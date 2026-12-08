@@ -244,6 +244,7 @@ public:
   /// only. Off by default.
   void SetUseCrossEntropy(bool enabled) noexcept
   {
+    InvalidateCapturedGraphs();
     GetTerminalLayer()->SetCrossEntropy(enabled);
     InvalidateCapturedGraphs();
   }

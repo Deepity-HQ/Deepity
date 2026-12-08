@@ -114,6 +114,15 @@ public:
   /// @brief Updates this layer's precision weighting based on the
   /// current prediction error.
   void UpdatePrecision() noexcept;
+  /// @brief Makes this layer's error softmax(layerBelow's mu) - z instead of the precision-weighted
+  /// z - mu. Meant for the terminal layer only. Its precision is reset to 1 and no longer learned,
+  /// so the error and the gradient it sends down are exactly the softmax cross-entropy ones.
+  void SetCrossEntropy(bool enabled) noexcept;
+  /// @brief Returns whether the softmax cross-entropy error is enabled, see SetCrossEntropy().
+  bool GetCrossEntropy() const noexcept
+  {
+    return useCrossEntropy;
+  }
 
   /// @brief Does nothing; exists for class extension.
   void Flush() noexcept override {}
@@ -370,6 +379,8 @@ private:
   float* b = nullptr;
   /// @brief Errors: (size,) per batch item
   float* e = nullptr;
+  bool useCrossEntropy = false; ///< Softmax cross-entropy error on this layer, see SetCrossEntropy().
+  float* rowEnergies = nullptr; ///< Per-row energy scratch for the cross-entropy path (terminal layer only).
   /// @brief Internal state: (size,) per batch item
   float* z = nullptr;
   /// @brief Precision: (size,)

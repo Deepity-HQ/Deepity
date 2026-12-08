@@ -106,6 +106,8 @@ template <typename NetT> void BindCommonPCNetwork(nb::class_<NetT>& cls, const c
       .def("compile", &NetT::Compile, "Compiles all layers into a contiguous block.")
       .def("calculate_state", &NetT::CalculateState, "Compute the total network energy.")
       .def("update_state", &NetT::UpdateState, "Run one inference step.")
+      .def("set_use_cross_entropy", &NetT::SetUseCrossEntropy, nb::arg("enabled"),
+           "Uses softmax cross-entropy error on the terminal layer only. OFF by default.")
       .def("set_center_weights", &NetT::SetCenterWeights, nb::arg("enabled"),
            "Re-centers each layer's W rows after every weight update.")
       .def("update_weights", &NetT::UpdateWeights, "Apply weight updates to every layer.")
@@ -792,6 +794,8 @@ void bind_networks(nb::module_& m)
           "Clamp the first (input) layer to the supplied, flattened batch.")
       .def("step", &Deep::GaussSeidelPCNetwork::Step,
            "Runs one Gauss-Seidel settling step (calculate_state + update_state) on every layer.")
+      .def("set_use_cross_entropy", &Deep::GaussSeidelPCNetwork::SetUseCrossEntropy, nb::arg("enabled"),
+           "Uses softmax cross-entropy error on the terminal layer only. OFF by default.")
       .def("set_center_weights", &Deep::GaussSeidelPCNetwork::SetCenterWeights, nb::arg("enabled"),
            "Re-centers each layer's W rows after every weight update.")
       .def("update_weights", &Deep::GaussSeidelPCNetwork::UpdateWeights,
@@ -1812,6 +1816,8 @@ void bind_networks(nb::module_& m)
           "Clamp the first (input) layer to the supplied, flattened batch.")
       .def("calculate_state", &Deep::ConvPCNetwork::CalculateState, "Compute the total network energy.")
       .def("update_state", &Deep::ConvPCNetwork::UpdateState, "Run one inference step.")
+      .def("set_use_cross_entropy", &Deep::ConvPCNetwork::SetUseCrossEntropy, nb::arg("enabled"),
+           "Uses softmax cross-entropy error on the terminal layer only. OFF by default.")
       .def("set_center_weights", &Deep::ConvPCNetwork::SetCenterWeights, nb::arg("enabled"),
            "Re-centers each layer's W rows after every weight update.")
       .def("update_weights", &Deep::ConvPCNetwork::UpdateWeights, "Apply weight updates to every layer.")
@@ -2034,6 +2040,8 @@ void bind_networks(nb::module_& m)
       .def("calculate_state", &Deep::SimpleConvPCNetwork::CalculateState,
            "Compute the total network energy.")
       .def("update_state", &Deep::SimpleConvPCNetwork::UpdateState, "Run one inference step.")
+      .def("set_use_cross_entropy", &Deep::SimpleConvPCNetwork::SetUseCrossEntropy, nb::arg("enabled"),
+           "Uses softmax cross-entropy error on the terminal layer only. OFF by default.")
       .def("set_center_weights", &Deep::SimpleConvPCNetwork::SetCenterWeights, nb::arg("enabled"),
            "Re-centers each layer's W rows after every weight update.")
       .def("update_weights", &Deep::SimpleConvPCNetwork::UpdateWeights,

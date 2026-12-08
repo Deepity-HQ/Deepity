@@ -84,6 +84,18 @@ public:
   /// @brief Applies precision updates to every layer.
   void UpdatePrecision() noexcept;
 
+  /// @brief Uses softmax cross-entropy error on the terminal layer only: its error becomes
+  /// z - softmax(mu below) instead of the precision-weighted z - mu, and that layer's precision is
+  /// held at 1. Off by default. The energy then is a log-loss, not comparable with the other mode.
+  void SetUseCrossEntropy(bool enabled) noexcept
+  {
+    graphCaptured = false;
+    graphCapturedWithProjection = false;
+    predictGraphCaptured = false;
+    predictGraphCapturedWithProjection = false;
+    GetTerminalLayer()->SetCrossEntropy(enabled);
+  }
+
   /// @brief Returns the last layer (outChannels==0, the terminal one).
   ConvPCLayer* GetTerminalLayer() noexcept
   {

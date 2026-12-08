@@ -142,6 +142,14 @@ public:
       layers[i]->UpdatePrecision();
   }
 
+  /// @brief Uses softmax cross-entropy error on the terminal layer only: its error becomes
+  /// z - softmax(mu below) instead of the precision-weighted z - mu, and that layer's precision is
+  /// held at 1. Off by default. The energy then is a log-loss, not comparable with the other mode.
+  void SetUseCrossEntropy(bool enabled) noexcept
+  {
+    GetTerminalLayer()->SetCrossEntropy(enabled);
+  }
+
   ConvPCLayerT<T, AccumT>* GetTerminalLayer() noexcept
   {
     return layers.back().get();
@@ -183,6 +191,14 @@ public:
     {
       CalculateState(false);
       UpdateState();
+    }
+
+    // With cross-entropy the terminal would drift toward probabilities; report the logits it settles to.
+    if (inferenceSteps > 0 && GetTerminalLayer()->GetCrossEntropy())
+    {
+      auto* below = layers[layers.size() - 2].get();
+      below->ComputeMuOnly();
+      backend->Copy(GetTerminalLayer()->GetBeliefs(), below->GetMu(), below->GetBatchSize() * below->GetOutputSize());
     }
 
     ConvPCLayerT<T, AccumT>* terminal = GetTerminalLayer();

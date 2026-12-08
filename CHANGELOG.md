@@ -14,6 +14,8 @@ earlier history.
 
 ### Added
 
+- Softmax cross-entropy output error (#91) on every network family: `configure(use_cross_entropy=True)` and `set_use_cross_entropy()` on `SimplePCN`, `SequentialPCN`, `GaussSeidelPCN`, `SimpleConvolutionalPCN`, `ConvolutionalPCN` and the matching C++ networks (float and templated); `DKPPCN` and `FullPCN` already had it. The output error becomes `softmax(output) - target`, so the weight update is the exact cross-entropy gradient. On the precision-weighted classes (`ConvolutionalPCN`) the output layer's precision is held at 1 while it is on. `predict` still returns logits. The energy is a log-loss, not comparable with the squared-error one. Switching it now also invalidates captured CUDA graphs on every network (it did not on `FullPCN`, `DKPPCN` and the new ones). `tests/pyCrossEntropyVerify.py` checks the one-step gradient, learning and save/load for each family.
+
 - CMake option `DEEPITY_BUILD_BENCHMARKS` (default ON). OFF skips fetching Google Benchmark and building `ActivationBenchmark`, `GflopsBenchmark` and `ReadmeBenchmark`. The Windows CI job turns it off.
 
 - Bidirectional predictive coding (Oliviers, Tang and Bogacz, arXiv 2505.23415) as an opt-in `FullPCN` extra: `configure(use_bpc=True, bpc_alpha_gen=..., bpc_alpha_disc=..., bpc_input_activation=...)`. Every layer also learns top-down weights, so one network classifies (`predict`) and generates (`generate(labels)`). It replaces DKP feedback, is CPU float32/float64 only, and cannot combine with muPC scaling, residual connections, ePC or cross-entropy. Off by default: no extra buffers, no extra random draws, and model files are unchanged. `tests/tBidirectionalPCVerify.cpp` checks every weight and state gradient against finite differences.

@@ -132,6 +132,17 @@ public:
       layer->SetLearningRate(lr);
   }
 
+  /// @brief Uses softmax cross-entropy error on the terminal layer only: its error becomes
+  /// z - softmax(mu below) instead of z - mu. Off by default. The energy then is a log-loss, not
+  /// comparable with the squared-error energy.
+  void SetUseCrossEntropy(bool enabled) noexcept
+  {
+    graphCaptured = false;
+    graphCapturedWithProjection = false;
+    predictGraphCaptured = false;
+    GetTerminalLayer()->SetCrossEntropy(enabled);
+  }
+
   /// @brief Returns the network's terminal (final) layer.
   /// @return Pointer to the last layer added via AddLayer().
   GaussSeidelPCLayer* GetTerminalLayer() noexcept

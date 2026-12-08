@@ -123,6 +123,7 @@ class ConvolutionalPCN(ModelFileMixin, dy.ConvPCNetwork):
         precision_rate: float = 0.0,
         lmbda: float = 1e-2,
         center_weights: bool = False,
+        use_cross_entropy: bool = False,
     ) -> "ConvolutionalPCN":
         """
         Configure and build the convolutional network. Must be called
@@ -133,6 +134,7 @@ class ConvolutionalPCN(ModelFileMixin, dy.ConvPCNetwork):
         @param precision_rate Learning rate for precision weighting.
         @param lmbda Regularization parameter.
         @param center_weights Re-center each layer's W rows after every weight update.
+        @param use_cross_entropy Use softmax cross-entropy error on the output layer. See set_use_cross_entropy().
         """
         if self._learning_rate is not None:
             raise RuntimeError("configure() was already called, or failed part-way: its structure is fixed once built. Build a new network, or use the set_* methods.")
@@ -151,11 +153,12 @@ class ConvolutionalPCN(ModelFileMixin, dy.ConvPCNetwork):
             self.randomize_weights()
 
         self.set_center_weights(center_weights)
+        self.set_use_cross_entropy(use_cross_entropy)
 
         return self
 
     def _current_hyperparameters(self) -> dict:
-        return {"learning_rate": self._learning_rate, "inference_rate": self._inference_rate, "precision_rate": self._precision_rate, "lmbda": self._lambda, "center_weights": self._center_weights}
+        return {"learning_rate": self._learning_rate, "inference_rate": self._inference_rate, "precision_rate": self._precision_rate, "lmbda": self._lambda, "center_weights": self._center_weights, "use_cross_entropy": getattr(self, "_use_cross_entropy", False)}
 
     def _require_configured(self) -> None:
         if self._learning_rate is None:
@@ -163,6 +166,14 @@ class ConvolutionalPCN(ModelFileMixin, dy.ConvPCNetwork):
                 "ConvolutionalPCN has not been configured. "
                 "Call net.configure(...) before training or prediction."
             )
+
+    def set_use_cross_entropy(self, enabled: bool) -> None:
+        """Use softmax cross-entropy error on the output layer: the error is target - softmax(output)
+        instead of target - output. Use it for classification. The layer's precision, if the class
+        has one, is held at 1 while it is on."""
+        self._require_configured()
+        super().set_use_cross_entropy(enabled)
+        self._use_cross_entropy = enabled
 
     def set_learning_rate(self, learning_rate: float) -> None:
         """Set the learning rate on every layer."""

@@ -198,6 +198,18 @@ public:
     muFresh = true;
   }
 
+  /// @brief Makes this layer's error softmax(layerBelow's mu) - z instead of z - mu. Meant for the
+  /// terminal layer only: that error trains the output weights and is what the layers below receive.
+  void SetCrossEntropy(bool enabled) noexcept
+  {
+    useCrossEntropy = enabled;
+  }
+  /// @brief Returns whether the softmax cross-entropy error is enabled, see SetCrossEntropy().
+  bool GetCrossEntropy() const noexcept
+  {
+    return useCrossEntropy;
+  }
+
   /// @brief Sets the layer immediately above this one in the network.
   void SetLayerAbove(SimpleConvPCLayer* above) noexcept
   {
@@ -306,6 +318,8 @@ private:
 
   float* z = nullptr;
   float* e = nullptr;
+  bool useCrossEntropy = false; ///< Softmax cross-entropy error on this layer, see SetCrossEntropy().
+  float* rowEnergies = nullptr; ///< Per-row energy scratch for the cross-entropy path (terminal layer only).
   float* dz_dt = nullptr;
 
   float* mu = nullptr;

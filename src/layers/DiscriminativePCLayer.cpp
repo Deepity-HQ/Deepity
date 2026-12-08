@@ -3,6 +3,7 @@
 #include <deepity/backend/CPUBackend.h>
 #include <deepity/layers/DiscriminativePCLayer.h>
 #include <deepity/utils/LayerBindHelpers.h>
+#include <deepity/utils/LayerError.h>
 #include <deepity/utils/Optimize.h>
 #include <deepity/utils/RandomizeDistribution.h>
 #include <utility>
@@ -86,7 +87,10 @@ float DiscriminativePCLayer::CalculateState(bool needEnergy) noexcept
   }
 
   float totalEnergy = 0.0f;
-  if (needEnergy)
+  if (useCrossEntropy)
+    totalEnergy = ComputeLayerError(*backend, true, needEnergy, e, z, layerBelow->mu, (size_t)batchSize,
+                                    (size_t)size, rowEnergies);
+  else if (needEnergy)
     totalEnergy =
         backend->ComputePrecisionWeightedErrorAndEnergy(e, z, layerBelow->mu, p, batchSize, size);
   else
@@ -278,9 +282,18 @@ void DiscriminativePCLayer::UpdateWeights() noexcept
   }
 }
 
+void DiscriminativePCLayer::SetCrossEntropy(bool enabled) noexcept
+{
+  useCrossEntropy = enabled;
+  if (!enabled || p == nullptr)
+    return;
+  backend->Fill(p, size, 1.0f);
+  backend->Zero(log_p, size);
+}
+
 void DiscriminativePCLayer::UpdatePrecision() noexcept
 {
-  if (layerBelow == nullptr)
+  if (layerBelow == nullptr || useCrossEntropy)
     return;
 
   backend->UpdatePrecisionFromError(p, log_p, e, batchSize, size, pr);
@@ -330,6 +343,8 @@ size_t DiscriminativePCLayer::GetRequiredFloats() const noexcept
   total += pad16(ownStateSize) * 3; // z, e, dz_dt
   total += pad16(ownStateSize);     // feedbackScratch
   total += pad16(size) * 2;         // p, log_p
+  if (nextSize == 0)
+    total += pad16(batchSize); // rowEnergies
 
   if (nextSize > 0)
   {
@@ -358,6 +373,11 @@ template <typename ArenaT> void DiscriminativePCLayer::BindMemory(ArenaT& arena)
   e = arena.AllocateFloats(ownStateSize);
   dz_dt = arena.AllocateFloats(ownStateSize);
   feedbackScratch = arena.AllocateFloats(ownStateSize);
+  if (nextSize == 0)
+  {
+    rowEnergies = arena.AllocateFloats(batchSize);
+    ArenaZero<ArenaT>(backend.get(), rowEnergies, batchSize);
+  }
   p = arena.AllocateFloats(size);
   log_p = arena.AllocateFloats(size);
 
