@@ -7,7 +7,7 @@ from ._backend import dy
 from ._serialization import ModelFileMixin
 from ._interop import InputArray, to_numpy
 from .layer import Activation, Convolution, Layer
-from .utils import _fit_with_progress
+from .utils import _fit_with_progress, _with_conv_sink
 
 
 class ConvolutionalPCN(ModelFileMixin, dy.ConvPCNetwork):
@@ -50,6 +50,7 @@ class ConvolutionalPCN(ModelFileMixin, dy.ConvPCNetwork):
         self._lambda: Optional[float] = None
 
         self._validate_architecture()
+        self.architecture = _with_conv_sink(self.architecture, self.input_shape, "ConvolutionalPCN")
 
         super().__init__(batch_size, device)  # pyright: ignore[reportCallIssue]
 
@@ -133,6 +134,8 @@ class ConvolutionalPCN(ModelFileMixin, dy.ConvPCNetwork):
         @param lmbda Regularization parameter.
         @param center_weights Re-center each layer's W rows after every weight update.
         """
+        if self._learning_rate is not None:
+            raise RuntimeError("configure() was already called, or failed part-way: its structure is fixed once built. Build a new network, or use the set_* methods.")
         self._learning_rate = learning_rate
         self._inference_rate = inference_rate
         self._precision_rate = precision_rate
@@ -274,8 +277,8 @@ class ConvolutionalPCN(ModelFileMixin, dy.ConvPCNetwork):
         X: InputArray,
         steps: int,
     ) -> npt.NDArray[np.float32]:
-        """Same as predict(), but initializes every layer's beliefs
-        via a forward projection pass first."""
+        """Same as predict(), but initializes every layer's beliefs via a forward projection
+        pass first. That pass is the whole answer, so `steps` has no effect."""
         self._require_configured()
 
         return np.asarray(

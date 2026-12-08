@@ -3,7 +3,7 @@
 #include "deepity/utils/LayerBindHelpers.h"
 #include "deepity/utils/Optimize.h"
 #include "deepity/utils/RandomizeDistribution.h"
-#include <cstring>
+#include <utility>
 
 namespace Deep
 {
@@ -55,6 +55,7 @@ void FullPCLayer::SetFeedbackRate(float feedbackRate) noexcept
 
 void FullPCLayer::SetMuPCScale(float muPCScale) noexcept
 {
+  muFresh = false;
   a = muPCScale;
   if (fl_device)
   {
@@ -68,6 +69,11 @@ template <typename ArenaT> void FullPCLayer::BindMemory(ArenaT& arena)
   size_t own_state_size = batchSize * size;
   size_t out_state_size = batchSize * nextSize;
   size_t direct_size = size * terminalSize;
+
+  // A rebind (Compile() after the constructor's bind) may skip buffers the first bind made; their old
+  // pointers into the released local arena must not survive.
+  cachedMu = cachedPreact = v = adjoint = nullptr;
+  grad_W = m_W = v_W = grad_b = m_b = v_b = grad_Psi = m_Psi = v_Psi = nullptr;
 
   z = arena.AllocateFloats(own_state_size);
   e = arena.AllocateFloats(own_state_size);
@@ -84,25 +90,17 @@ template <typename ArenaT> void FullPCLayer::BindMemory(ArenaT& arena)
     W = arena.AllocateFloats(w_size);
     b = arena.AllocateFloats(nextSize);
     mu = arena.AllocateFloats(out_state_size);
-    cachedMu = arena.AllocateFloats(out_state_size);
     preact = arena.AllocateFloats(out_state_size);
-    cachedPreact = arena.AllocateFloats(out_state_size);
     derivScratch = arena.AllocateFloats(out_state_size);
     feedbackError = arena.AllocateFloats(out_state_size);
     proj = arena.AllocateFloats(out_state_size);
     Psi = arena.AllocateFloats(direct_size);
     feedbackScratch = arena.AllocateFloats(own_state_size);
-    v = arena.AllocateFloats(own_state_size);
-    ArenaZero<ArenaT>(backend.get(), v, own_state_size);
-    adjoint = arena.AllocateFloats(own_state_size);
-    ArenaZero<ArenaT>(backend.get(), adjoint, own_state_size);
     biasGradScratch = arena.AllocateFloats(nextSize);
 
     ArenaZero<ArenaT>(backend.get(), b, nextSize);
     ArenaZero<ArenaT>(backend.get(), mu, out_state_size);
-    ArenaZero<ArenaT>(backend.get(), cachedMu, out_state_size);
     ArenaZero<ArenaT>(backend.get(), preact, out_state_size);
-    ArenaZero<ArenaT>(backend.get(), cachedPreact, out_state_size);
     ArenaZero<ArenaT>(backend.get(), derivScratch, out_state_size);
     ArenaZero<ArenaT>(backend.get(), feedbackError, out_state_size);
     ArenaZero<ArenaT>(backend.get(), proj, out_state_size);
@@ -110,13 +108,35 @@ template <typename ArenaT> void FullPCLayer::BindMemory(ArenaT& arena)
     ArenaZero<ArenaT>(backend.get(), feedbackScratch, own_state_size);
     ArenaZero<ArenaT>(backend.get(), biasGradScratch, nextSize);
 
-    // Always allocated, see GetRequiredFloats().
-    BindAdamState(arena, backend.get(), w_size, grad_W, m_W, v_W);
-    BindAdamState(arena, backend.get(), nextSize, grad_b, m_b, v_b);
+    if (NeedsMuCache())
+    {
+      cachedMu = arena.AllocateFloats(out_state_size);
+      cachedPreact = arena.AllocateFloats(out_state_size);
+      ArenaZero<ArenaT>(backend.get(), cachedMu, out_state_size);
+      ArenaZero<ArenaT>(backend.get(), cachedPreact, out_state_size);
+    }
+    if (NeedsMomentum())
+    {
+      v = arena.AllocateFloats(own_state_size);
+      ArenaZero<ArenaT>(backend.get(), v, own_state_size);
+    }
+    if (NeedsAdjoint())
+    {
+      adjoint = arena.AllocateFloats(own_state_size);
+      ArenaZero<ArenaT>(backend.get(), adjoint, own_state_size);
+    }
+
+    // The counters and learning-rate mirrors are tiny and always bound.
+    if (NeedsAdam(opt))
+    {
+      BindAdamState(arena, backend.get(), w_size, grad_W, m_W, v_W);
+      BindAdamState(arena, backend.get(), nextSize, grad_b, m_b, v_b);
+    }
     BindLearningRateState(arena, backend.get(), t_device, lr_device, lr);
 
-    BindAdamState(arena, backend.get(), direct_size, grad_Psi, m_Psi, v_Psi);
-    BindLearningRateState(arena, backend.get(), tPsi_device, fl_device, fl);
+    if (NeedsAdam(optPsi))
+      BindAdamState(arena, backend.get(), direct_size, grad_Psi, m_Psi, v_Psi);
+    BindLearningRateState(arena, backend.get(), tPsi_device, fl_device, fl * a); // as the setters do
   }
 
   ReleaseLocalArenaIfForeign(localArena, arena);
@@ -140,21 +160,28 @@ size_t FullPCLayer::GetRequiredFloats() const noexcept
 
     total += pad16(w_size);
     total += pad16(nextSize);
-    total += pad16(out_state_size) * 3; // mu, cachedMu, proj
-    total += pad16(out_state_size) * 4; // preact, cachedPreact, derivScratch, feedbackError
+    total += pad16(out_state_size) * 2; // mu, proj
+    total += pad16(out_state_size) * 3; // preact, derivScratch, feedbackError
     total += pad16(own_state_size);     // feedbackScratch
-    total += pad16(own_state_size) * 2; // v, adjoint
     total += pad16(direct_size);
     total += pad16(nextSize);
 
-    // Always allocated, regardless of optimizer, so switching to Adam/AdamW after Compile() stays
-    // safe.
-    total += pad16(w_size) * 3;
-    total += pad16(nextSize) * 3;
-    total += pad16(1) * 2;
+    if (NeedsMuCache())
+      total += pad16(out_state_size) * 2; // cachedMu, cachedPreact
+    if (NeedsMomentum())
+      total += pad16(own_state_size);
+    if (NeedsAdjoint())
+      total += pad16(own_state_size);
 
-    total += pad16(direct_size) * 3;
-    total += pad16(1) * 2;
+    if (NeedsAdam(opt))
+    {
+      total += pad16(w_size) * 3;
+      total += pad16(nextSize) * 3;
+    }
+    total += pad16(1) * 2; // t_device, lr_device
+    if (NeedsAdam(optPsi))
+      total += pad16(direct_size) * 3;
+    total += pad16(1) * 2; // tPsi_device, fl_device
   }
 
   return total;
@@ -162,6 +189,7 @@ size_t FullPCLayer::GetRequiredFloats() const noexcept
 
 void FullPCLayer::RandomizeWeights(std::mt19937& seedGenerator, const char* distribution) noexcept
 {
+  muFresh = false;
   if (nextSize == 0)
     return;
 
@@ -169,10 +197,8 @@ void FullPCLayer::RandomizeWeights(std::mt19937& seedGenerator, const char* dist
   size_t Wsz = size * nextSize;
   size_t Psisz = terminalSize * size;
 
-  // muPC's b_l = 1 (unit variance, Table 1): `a` alone carries the
-  // width/depth scaling, so W's own init shouldn't ALSO be fan-scaled.
-  // Psi is Deepity's own direct-feedback addition, outside the muPC
-  // paper's scope, so it keeps the fan-scaled init unconditionally.
+  // muPC's b_l = 1 (Table 1): `a` carries the width/depth scaling, so W's init is not also
+  // fan-scaled. Psi is Deepity's own addition, outside the paper, so it always keeps fan scaling.
   float limit = useMuPCInit ? 1.0f : std::sqrt(2.0f / (size + nextSize));
   float limPsi = std::sqrt(2.0f / (size + terminalSize));
 
@@ -195,9 +221,21 @@ std::map<std::string, Deep::TensorDescriptor> Deep::FullPCLayer::GetOptimizerSta
   if (nextSize == 0)
     return {};
   const std::vector<size_t> wShape{nextSize, size}, bShape{nextSize}, psiShape{size, terminalSize};
-  return {{"weight.m", {m_W, wShape}}, {"weight.v", {v_W, wShape}}, {"bias.m", {m_b, bShape}},
-          {"bias.v", {v_b, bShape}},   {"psi.m", {m_Psi, psiShape}},
-          {"psi.v", {v_Psi, psiShape}}};
+  // Moments exist only for an Adam/AdamW optimizer chosen before Compile().
+  std::map<std::string, Deep::TensorDescriptor> dict;
+  if (m_W)
+  {
+    dict["weight.m"] = {m_W, wShape};
+    dict["weight.v"] = {v_W, wShape};
+    dict["bias.m"] = {m_b, bShape};
+    dict["bias.v"] = {v_b, bShape};
+  }
+  if (m_Psi)
+  {
+    dict["psi.m"] = {m_Psi, psiShape};
+    dict["psi.v"] = {v_Psi, psiShape};
+  }
+  return dict;
 }
 
 std::map<std::string, int*> Deep::FullPCLayer::GetOptimizerCounters() const
@@ -214,11 +252,13 @@ float FullPCLayer::CalculateState(bool needEnergy) noexcept
   if (layerBelow == nullptr)
   {
     backend->Zero(e, N);
-    if (nextSize > 0)
+    if (nextSize > 0 && !std::exchange(muFresh, false))
       ComputeMuOnly();
     return 0.0f;
   }
 
+  // The energy is 1/2 |e|^2, or a log-loss when useCrossEntropy is on: not comparable across
+  // the two modes.
   float totalEnergy = 0.0f;
   if (useCrossEntropy)
   {
@@ -237,10 +277,10 @@ float FullPCLayer::CalculateState(bool needEnergy) noexcept
     backend->ComputeError(e, z, layerBelow->mu, N);
   }
 
-  if (nextSize > 0)
+  if (nextSize > 0 && !std::exchange(muFresh, false))
     ComputeMuOnly();
 
-  return needEnergy ? totalEnergy : 0.0f;
+  return totalEnergy;
 }
 
 void FullPCLayer::ComputeMuOnly() noexcept
@@ -249,7 +289,6 @@ void FullPCLayer::ComputeMuOnly() noexcept
     return;
 
   size_t Nout = batchSize * nextSize;
-  size_t N = batchSize * size;
 
   if (isClamped && muCacheValid)
   {
@@ -275,22 +314,17 @@ void FullPCLayer::ComputeMuOnly() noexcept
 
   backend->AddBiasBroadcast(mu, b, batchSize, nextSize);
 
-  // Snapshotted BEFORE Activation() overwrites mu in place, same
-  // reasoning as SimplePCLayer/SimpleConvPCLayer's own preact. The
-  // residual add below happens AFTER activation, so it's deliberately
-  // NOT part of this snapshot.
+  // Snapshotted BEFORE Activation() overwrites mu in place. The residual add below is AFTER
+  // activation, so it is deliberately not part of this snapshot.
   backend->Copy(preact, mu, Nout);
   backend->Activation(activationType, mu, Nout);
 
-  // Residual (forward): mu += z (raw, un-activated, the skip bypasses
-  // the nonlinearity entirely, matching muPC's "1-skip" formulation).
-  // Requires size == nextSize; not checked here (checked once at
-  // network Compile() time when SetResidual() is called with full
-  // shape info available).
+  // Residual (forward): mu += z, raw and un-activated (muPC's "1-skip"). Needs size == nextSize,
+  // which network Compile() checks once when SetResidual() is called.
   if (useResidual)
     backend->AxpyInto(mu, z, Nout, 1.0f);
 
-  if (isClamped)
+  if (isClamped && cachedMu)
   {
     backend->Copy(cachedMu, mu, Nout);
     backend->Copy(cachedPreact, preact, Nout);
@@ -300,18 +334,15 @@ void FullPCLayer::ComputeMuOnly() noexcept
 
 void FullPCLayer::UpdateState() noexcept
 {
+  muFresh = false;
   size_t N = (size_t)batchSize * size;
 
   if (isClamped)
     return;
 
-  // No separate branch needed: CalculateState() already wrote the
-  // cross-entropy-flavored e = z - softmax(layerBelow->mu) here when
-  // useCrossEntropy is on, and the settling logic below only ever reads
-  // e, never how it was computed. This used to early-return here
-  // because the only caller (the terminal layer) was always clamped
-  // anyway; a non-clamped cross-entropy layer (e.g. attention weights)
-  // needs this to actually settle instead of freezing.
+  // No separate cross-entropy branch: CalculateState() already wrote e = z - softmax(mu below),
+  // and the settling below only reads e. A non-clamped cross-entropy layer (e.g. attention
+  // weights) needs this to settle instead of freezing.
   if (layerAbove != nullptr && nextSize > 0)
   {
     const float* e_above = layerAbove->GetErrors();
@@ -326,14 +357,11 @@ void FullPCLayer::UpdateState() noexcept
     {
       size_t Nout = (size_t)batchSize * nextSize;
 
-      // The derivative applies at the source (mu=phi(a*W@z+b)'s own
-      // nonlinearity), to e_above, before projecting it through W --
-      // not after, and not via f'(z). Computed into derivScratch,
-      // never into mu itself -- see derivScratch's own doc comment
-      // for why.
+      // The derivative applies at the source (mu = phi(a*W@z+b)): to e_above, before projecting
+      // through W, not via f'(z). It goes into derivScratch, never mu itself (see derivScratch's
+      // doc comment).
       ActivationType dType = ToDerivativeType(activationType);
-      backend->ActivationDerivativeInto(dType, derivScratch, preact, Nout);
-      backend->MultiplyInto(feedbackError, e_above, derivScratch, Nout);
+      backend->FusedActivationDerivativeMultiplyFromPreact(feedbackError, e_above, preact, dType, Nout);
 
       backend->MatMul(
           /*transA=*/false,
@@ -352,10 +380,9 @@ void FullPCLayer::UpdateState() noexcept
 
       if (useMomentum)
       {
-        // v = beta*v + (1-beta)*(feedbackScratch - e); z += ir*v.
-        // Same formula FusedStateUpdateMomentum() documents, just
-        // without ITS inline f'(z)-at-destination multiply, already
-        // folded into feedbackScratch above instead.
+        // v = beta*v + (1-beta)*(feedbackScratch - e); z += ir*v. Same as
+        // FusedStateUpdateMomentum() but without its inline f'(z) multiply, which is already
+        // folded into feedbackScratch.
         backend->AxpyInto(feedbackScratch, e, N, -1.0f);
         backend->Scale(v, N, momentumBeta);
         backend->AxpyInto(v, feedbackScratch, N, 1.0f - momentumBeta);
@@ -379,6 +406,7 @@ void FullPCLayer::UpdateState() noexcept
 
 void FullPCLayer::UpdateWeights() noexcept
 {
+  muFresh = false;
   if (layerAbove == nullptr || nextSize == 0)
     return;
 
@@ -389,8 +417,7 @@ void FullPCLayer::UpdateWeights() noexcept
   // UpdateState() call -- see UpdateState()'s own comment on why mu
   // itself must never hold this.
   ActivationType dType = ToDerivativeType(activationType);
-  backend->ActivationDerivativeInto(dType, derivScratch, preact, Nout);
-  backend->MultiplyInto(feedbackError, e_above, derivScratch, Nout);
+  backend->FusedActivationDerivativeMultiplyFromPreact(feedbackError, e_above, preact, dType, Nout);
   const float* local_grad = feedbackError;
 
   switch (opt)
@@ -516,7 +543,8 @@ void FullPCLayer::UpdateWeights() noexcept
 
 void FullPCLayer::DirectFeedbackUpdate() noexcept
 {
-  if (layerAbove == nullptr || layerAbove->GetDirectFeedbackWeights() == nullptr)
+  muFresh = false;
+  if (FeedbackOff() || layerAbove == nullptr || layerAbove->GetDirectFeedbackWeights() == nullptr)
     return;
 
   backend->MatMul(
@@ -534,25 +562,18 @@ void FullPCLayer::DirectFeedbackUpdate() noexcept
       proj,
       (int)nextSize);
 
-  // The derivative applies at the source (mu's own nonlinearity),
-  // same convention as UpdateWeights()'s real gradient -- keeps this
-  // DFA approximation structurally consistent with it, even though
-  // Psi/proj are never exact (see tDirectKPVerify.cpp's file header,
-  // same reasoning here).
+  // The derivative applies at the source (mu's own nonlinearity), the same convention as
+  // UpdateWeights()'s real gradient, so this DFA approximation stays structurally consistent
+  // with it. Psi/proj are never exact (see tDirectKPVerify.cpp's file header).
   {
     size_t Nout = (size_t)batchSize * nextSize;
     ActivationType dType = ToDerivativeType(activationType);
-    backend->ActivationDerivativeInto(dType, derivScratch, preact, Nout);
-    backend->MultiplyInto(proj, proj, derivScratch, Nout);
+    backend->FusedActivationDerivativeMultiplyFromPreact(proj, proj, preact, dType, Nout);
   }
 
-  // This injection has no optimizer of its own -- it's a raw GEMM
-  // accumulate into W, not a gradient AdamWStep() decays. Without its
-  // own lr-independent decay (same `1-lmbda` convention as the SGD
-  // branch of UpdateWeights(), not AdamWStep()'s `lr*lmbda`, far too
-  // weak at this `lr`'s scale to ever bound it), it drifts unboundedly
-  // over enough steps regardless of how small `fl` is -- only gated on
-  // fl!=0 so DKP-off behavior (fl=0) never changes.
+  // No optimizer decays this raw GEMM accumulate, so it gets its own 1-lmbda decay or W drifts
+  // without bound; gated on fl != 0 so DKP-off is unchanged. Under SGD this stacks with
+  // UpdateWeights()'s decay, so W decays twice per batch (tested: no harm).
   if (lmbda > 0.0f && fl != 0.0f)
     backend->Scale(W, (size_t)nextSize * size, 1.0f - lmbda);
 
@@ -574,6 +595,7 @@ void FullPCLayer::DirectFeedbackUpdate() noexcept
 
 void FullPCLayer::ReconstructBelief() noexcept
 {
+  muFresh = false;
   if (layerBelow == nullptr)
     return;
 
@@ -590,16 +612,11 @@ void FullPCLayer::ComputeAdjoint(const float* adjointAbove, float adjointAboveSc
   const size_t N = batchSize * size;
   const size_t Nout = batchSize * nextSize;
 
-  // The derivative applies at the source (mu=phi(a*W@z+b)'s own
-  // nonlinearity), to adjointAbove, before projecting it through W --
-  // not after, and not via f'(z). Same feedback-signal shape
-  // UpdateState() already uses, but the result is materialized into
-  // `adjoint` (not applied inline) so the layer below can read it as
-  // ITS incoming signal -- the "global via AD" chain, one hop at a
-  // time, rather than a one-hop local message.
+  // The derivative applies at the source: to adjointAbove, before projecting through W, not via
+  // f'(z). Unlike UpdateState() the result is stored in `adjoint` so the layer below can read it
+  // as its incoming signal (the "global via AD" chain, not a one-hop message).
   ActivationType dType = ToDerivativeType(activationType);
-  backend->ActivationDerivativeInto(dType, derivScratch, preact, Nout);
-  backend->MultiplyInto(feedbackError, adjointAbove, derivScratch, Nout);
+  backend->FusedActivationDerivativeMultiplyFromPreact(feedbackError, adjointAbove, preact, dType, Nout);
 
   backend->MatMul(
       /*transA=*/false,
@@ -616,15 +633,9 @@ void FullPCLayer::ComputeAdjoint(const float* adjointAbove, float adjointAboveSc
       adjoint,
       (int)size);
 
-  // Residual (forward): mu += z, UN-activated, bypassing phi' entirely,
-  // see ComputeMuOnly()'s own comment. Its Jacobian contributes an extra
-  // +I term to d(mu)/dz, so the adjoint needs an extra
-  // +adjointAboveScale*adjointAbove on top of the W-path above (no `a`
-  // factor: the residual add in ComputeMuOnly() has coefficient 1.0, not
-  // `a`, matching UpdateState()'s own un-scaled `AxpyInto(z, e_above, N,
-  // ir)` residual term for the one-hop settling path). Requires
-  // nextSize == size, already guaranteed wherever SetResidual(true) is
-  // actually set (checked once at network Compile() time).
+  // Residual (forward): mu += z, un-activated (see ComputeMuOnly()), adds +I to d(mu)/dz, so add
+  // adjointAboveScale*adjointAbove to the W path. No `a` factor: the residual add has coefficient
+  // 1.0, matching UpdateState()'s residual term. Needs nextSize == size (checked at Compile()).
   if (useResidual)
     backend->AxpyInto(adjoint, adjointAbove, N, adjointAboveScale);
 }
@@ -645,6 +656,7 @@ void FullPCLayer::ClampState(const std::vector<float>& inputData) noexcept
   backend->CopyFromHost(z, inputData.data(), copyFloats);
   isClamped = true;
   muCacheValid = false;
+  muFresh = false;
 }
 
 void FullPCLayer::ClampStateDevice(const float* deviceSrc, size_t n) noexcept
@@ -653,6 +665,7 @@ void FullPCLayer::ClampStateDevice(const float* deviceSrc, size_t n) noexcept
   backend->Copy(z, deviceSrc, copyFloats);
   isClamped = true;
   muCacheValid = false;
+  muFresh = false;
 }
 
 void FullPCLayer::UnclampState() noexcept
@@ -662,11 +675,18 @@ void FullPCLayer::UnclampState() noexcept
 
 void FullPCLayer::ResetState() noexcept
 {
+  muFresh = false;
   size_t N = (size_t)batchSize * size;
   backend->Zero(z, N);
   backend->Zero(e, N);
   if (v)
     backend->Zero(v, N);
+}
+
+void FullPCLayer::ResetMomentum() noexcept
+{
+  if (v)
+    backend->Zero(v, (size_t)batchSize * size);
 }
 
 template void FullPCLayer::BindMemory<MemoryArena>(MemoryArena& arena);

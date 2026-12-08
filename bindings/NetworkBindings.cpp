@@ -243,6 +243,16 @@ void BindFullPCNetworkT(nb::module_& m, const char* className)
       .def("set_use_cross_entropy", &NetT::SetUseCrossEntropy, nb::arg("enabled"),
            "Enables softmax cross-entropy energy on the terminal layer only "
            "(plain Gaussian energy everywhere else). OFF by default.")
+      .def(
+          "set_use_bidirectional",
+          [](NetT& self, bool enabled, AccumT alpha_gen, AccumT alpha_disc,
+             const std::string& input_activation)
+          { self.SetUseBidirectional(enabled, alpha_gen, alpha_disc, resolveActEnum(input_activation)); },
+          nb::arg("enabled"), nb::arg("alpha_gen") = AccumT(0.01), nb::arg("alpha_disc") = AccumT(1),
+          nb::arg("input_activation") = "tanh",
+          "Enables bidirectional PC: every layer also learns top-down weights, and the "
+          "bottom-up and top-down errors are weighted by alpha_disc and alpha_gen. Replaces "
+          "DKP direct feedback. CPU only. Only takes effect if set before compile(). OFF by default.")
       .def("compile", &NetT::Compile,
            "Loads all layers into one contiguous block of memory. Also "
            "applies set_use_mu_pc_scaling()/set_use_residual_connections()'s "
@@ -287,12 +297,7 @@ void BindFullPCNetworkT(nb::module_& m, const char* className)
           "set_optimizer",
           [](NetT& self, const std::string& opt)
           {
-            if (opt == "ADAM")
-              self.SetOptimizer(Deep::OptimizerType::ADAM);
-            else if (opt == "ADAMW")
-              self.SetOptimizer(Deep::OptimizerType::ADAMW);
-            else
-              self.SetOptimizer(Deep::OptimizerType::SGD);
+            self.SetOptimizer(ParseOptimizer(opt));
           },
           nb::arg("optimizer"),
           "Sets the optimizer used for the forward weights W: \"SGD\", \"ADAM\", or \"ADAMW\".")
@@ -300,12 +305,7 @@ void BindFullPCNetworkT(nb::module_& m, const char* className)
           "set_psi_optimizer",
           [](NetT& self, const std::string& opt)
           {
-            if (opt == "ADAM")
-              self.SetPsiOptimizer(Deep::OptimizerType::ADAM);
-            else if (opt == "ADAMW")
-              self.SetPsiOptimizer(Deep::OptimizerType::ADAMW);
-            else
-              self.SetPsiOptimizer(Deep::OptimizerType::SGD);
+            self.SetPsiOptimizer(ParseOptimizer(opt));
           },
           nb::arg("optimizer"),
           "Sets the optimizer used for the feedback weights Psi: \"SGD\", \"ADAM\", or \"ADAMW\".")
@@ -319,6 +319,8 @@ void BindFullPCNetworkT(nb::module_& m, const char* className)
           {
             std::vector<T> xvec(x.data(), x.data() + x.size());
             std::vector<T> yvec(y.data(), y.data() + y.size());
+            RequireLayerSize("x", xvec.size(), *self.GetLayers().front());
+            RequireLayerSize("y", yvec.size(), *self.GetTerminalLayer());
             return self.TrainStep(xvec, yvec, inference_steps);
           },
           nb::arg("x"), nb::arg("y"), nb::arg("inference_steps") = 1,
@@ -331,6 +333,7 @@ void BindFullPCNetworkT(nb::module_& m, const char* className)
           [](NetT& self, TArray<AccumT> x, int inference_steps) -> nb::object
           {
             std::vector<T> xvec(x.data(), x.data() + x.size());
+            RequireLayerSize("x", xvec.size(), *self.GetLayers().front());
             std::vector<T> result = self.Predict(xvec, inference_steps);
             LayerT* terminal = self.GetTerminalLayer();
             auto shape = {(size_t)terminal->GetBatchSize(), (size_t)terminal->GetInputSize()};
@@ -343,6 +346,24 @@ void BindFullPCNetworkT(nb::module_& m, const char* className)
           "Forward prediction: clamp input, settle for `inference_steps` "
           "iterations with no DFA perturbation and no target clamped.\n"
           "@return The terminal layer's beliefs.")
+      .def(
+          "generate",
+          [](NetT& self, TArray<AccumT> y, int inference_steps) -> nb::object
+          {
+            std::vector<T> yvec(y.data(), y.data() + y.size());
+            RequireLayerSize("y", yvec.size(), *self.GetTerminalLayer());
+            std::vector<T> result = self.Generate(yvec, inference_steps);
+            LayerT* input = self.GetLayers().front().get();
+            auto shape = {(size_t)input->GetBatchSize(), (size_t)input->GetInputSize()};
+            if constexpr (!std::is_same_v<T, AccumT>)
+              return nb::cast(DecodeCopyToNewArray<T, AccumT>(result.data(), shape));
+            else
+              return nb::cast(CopyToNewArray(result.data(), shape));
+          },
+          nb::arg("y"), nb::arg("inference_steps"),
+          "bPC generation: clamp the terminal layer to `y`, leave the input layer free and "
+          "settle for `inference_steps` iterations.\n"
+          "@return The input layer's beliefs.")
       .def_prop_ro("batch_size", &NetT::GetBatchSize, "Number of samples processed per call.")
       .def_prop_ro("layers",
                    [](NetT& self)
@@ -503,12 +524,7 @@ void bind_networks(nb::module_& m)
           "set_optimizer",
           [](Deep::DiscriminativePCNetwork& self, const std::string& opt)
           {
-            if (opt == "ADAM")
-              self.SetOptimizer(Deep::OptimizerType::ADAM);
-            else if (opt == "ADAMW")
-              self.SetOptimizer(Deep::OptimizerType::ADAMW);
-            else
-              self.SetOptimizer(Deep::OptimizerType::SGD);
+            self.SetOptimizer(ParseOptimizer(opt));
           },
           nb::arg("optimizer"),
           "Sets the optimizer used for weight updates: \"SGD\", \"ADAM\", or \"ADAMW\".")
@@ -527,6 +543,38 @@ void bind_networks(nb::module_& m)
            "Seeds hidden layers from a genuine forward pass through current "
            "weights, instead of zero-init. Call after clamp_input(), before "
            "the settling loop.")
+      .def(
+          "train_step",
+          [](Deep::DiscriminativePCNetwork& self, FloatArray x, FloatArray y, int steps)
+          {
+            std::vector<float> xvec(x.data(), x.data() + x.size());
+            std::vector<float> yvec(y.data(), y.data() + y.size());
+            RequireLayerSize("x", xvec.size(), *self.GetLayers().front());
+            RequireLayerSize("y", yvec.size(), *self.GetTerminalLayer());
+            return self.TrainStep(xvec, yvec, steps);
+          },
+          nb::arg("x"),
+          nb::arg("y"),
+          nb::arg("steps"),
+          "Runs one training step on a single batch: clamp, settle for `steps` iterations, update "
+          "the weights and precisions, unclamp.\n"
+          "@return The network's energy after the weight update.")
+      .def(
+          "predict",
+          [](Deep::DiscriminativePCNetwork& self, FloatArray x, int steps)
+          {
+            std::vector<float> xvec(x.data(), x.data() + x.size());
+            RequireLayerSize("x", xvec.size(), *self.GetLayers().front());
+            std::vector<float> result = self.Predict(xvec, steps);
+            auto* terminal = self.GetTerminalLayer();
+            return CopyToNewArray(
+                result.data(),
+                {(size_t)terminal->GetBatchSize(), (size_t)terminal->GetInputSize()});
+          },
+          nb::arg("x"),
+          nb::arg("steps"),
+          "Runs inference on `x`, settling for `steps` iterations.\n"
+          "@return The terminal layer's beliefs.")
       .def(
           "train_step_with_projection",
           [](Deep::DiscriminativePCNetwork& self, FloatArray x, FloatArray y, int steps)
@@ -602,12 +650,7 @@ void bind_networks(nb::module_& m)
           "set_optimizer",
           [](Deep::SimplePCNetwork& self, const std::string& opt)
           {
-            if (opt == "ADAM")
-              self.SetOptimizer(Deep::OptimizerType::ADAM);
-            else if (opt == "ADAMW")
-              self.SetOptimizer(Deep::OptimizerType::ADAMW);
-            else
-              self.SetOptimizer(Deep::OptimizerType::SGD);
+            self.SetOptimizer(ParseOptimizer(opt));
           },
           nb::arg("optimizer"),
           "Sets the optimizer: ADAM, ADAMW, or SGD.")
@@ -616,6 +659,38 @@ void bind_networks(nb::module_& m)
            "Seeds hidden layers from a genuine forward pass through current "
            "weights, instead of zero-init. Call AFTER clamp_input(), BEFORE "
            "the settling loop.")
+      .def(
+          "train_step",
+          [](Deep::SimplePCNetwork& self, FloatArray x, FloatArray y, int steps)
+          {
+            std::vector<float> xvec(x.data(), x.data() + x.size());
+            std::vector<float> yvec(y.data(), y.data() + y.size());
+            RequireLayerSize("x", xvec.size(), *self.GetLayers().front());
+            RequireLayerSize("y", yvec.size(), *self.GetTerminalLayer());
+            return self.TrainStep(xvec, yvec, steps);
+          },
+          nb::arg("x"),
+          nb::arg("y"),
+          nb::arg("steps"),
+          "Runs one training step on a single batch: clamp, settle for `steps` iterations, update "
+          "the weights, unclamp.\n"
+          "@return The energy of the last settling step (0 if `steps` is 0), before the weight update.")
+      .def(
+          "predict",
+          [](Deep::SimplePCNetwork& self, FloatArray x, int steps)
+          {
+            std::vector<float> xvec(x.data(), x.data() + x.size());
+            RequireLayerSize("x", xvec.size(), *self.GetLayers().front());
+            std::vector<float> result = self.Predict(xvec, steps);
+            auto* terminal = self.GetTerminalLayer();
+            return CopyToNewArray(
+                result.data(),
+                {(size_t)terminal->GetBatchSize(), (size_t)terminal->GetInputSize()});
+          },
+          nb::arg("x"),
+          nb::arg("steps"),
+          "Runs inference on `x`, settling for `steps` iterations.\n"
+          "@return The terminal layer's beliefs.")
       .def(
           "train_step_with_projection",
           [](Deep::SimplePCNetwork& self, FloatArray x, FloatArray y, int steps, bool computeEnergy)
@@ -729,12 +804,7 @@ void bind_networks(nb::module_& m)
           "set_optimizer",
           [](Deep::GaussSeidelPCNetwork& self, const std::string& opt)
           {
-            if (opt == "ADAM")
-              self.SetOptimizer(Deep::OptimizerType::ADAM);
-            else if (opt == "ADAMW")
-              self.SetOptimizer(Deep::OptimizerType::ADAMW);
-            else
-              self.SetOptimizer(Deep::OptimizerType::SGD);
+            self.SetOptimizer(ParseOptimizer(opt));
           },
           nb::arg("optimizer"),
           "Sets the optimizer used for weight updates: \"SGD\", \"ADAM\", or \"ADAMW\".")
@@ -746,6 +816,8 @@ void bind_networks(nb::module_& m)
           {
             std::vector<float> xvec(x.data(), x.data() + x.size());
             std::vector<float> yvec(y.data(), y.data() + y.size());
+            RequireLayerSize("x", xvec.size(), *self.GetLayers().front());
+            RequireLayerSize("y", yvec.size(), *self.GetTerminalLayer());
             return self.TrainStep(xvec, yvec, steps);
           },
           nb::arg("x"),
@@ -760,6 +832,8 @@ void bind_networks(nb::module_& m)
           {
             std::vector<float> xvec(x.data(), x.data() + x.size());
             std::vector<float> yvec(y.data(), y.data() + y.size());
+            RequireLayerSize("x", xvec.size(), *self.GetLayers().front());
+            RequireLayerSize("y", yvec.size(), *self.GetTerminalLayer());
             return self.TrainStepWithProjection(xvec, yvec, steps);
           },
           nb::arg("x"),
@@ -772,6 +846,7 @@ void bind_networks(nb::module_& m)
           [](Deep::GaussSeidelPCNetwork& self, FloatArray x, int steps)
           {
             std::vector<float> xvec(x.data(), x.data() + x.size());
+            RequireLayerSize("x", xvec.size(), *self.GetLayers().front());
             std::vector<float> result = self.Predict(xvec, steps);
             Deep::GaussSeidelPCLayer* terminal = self.GetTerminalLayer();
             return CopyToNewArray(
@@ -931,12 +1006,7 @@ void bind_networks(nb::module_& m)
           "set_optimizer",
           [](Deep::DirectKPPCNetwork& self, const std::string& opt)
           {
-            if (opt == "ADAM")
-              self.SetOptimizer(Deep::OptimizerType::ADAM);
-            else if (opt == "ADAMW")
-              self.SetOptimizer(Deep::OptimizerType::ADAMW);
-            else
-              self.SetOptimizer(Deep::OptimizerType::SGD);
+            self.SetOptimizer(ParseOptimizer(opt));
           },
           nb::arg("optimizer"),
           "Sets the optimizer used for the forward weights W: \"SGD\", \"ADAM\", or \"ADAMW\".")
@@ -944,12 +1014,7 @@ void bind_networks(nb::module_& m)
           "set_psi_optimizer",
           [](Deep::DirectKPPCNetwork& self, const std::string& opt)
           {
-            if (opt == "ADAM")
-              self.SetPsiOptimizer(Deep::OptimizerType::ADAM);
-            else if (opt == "ADAMW")
-              self.SetPsiOptimizer(Deep::OptimizerType::ADAMW);
-            else
-              self.SetPsiOptimizer(Deep::OptimizerType::SGD);
+            self.SetPsiOptimizer(ParseOptimizer(opt));
           },
           nb::arg("optimizer"),
           "Sets the optimizer used for the feedback weights Psi: \"SGD\", \"ADAM\", or \"ADAMW\".")
@@ -957,14 +1022,22 @@ void bind_networks(nb::module_& m)
            "Sets the learning rate for the forward weights W, on every layer.")
       .def("set_feedback_rate", &Deep::DirectKPPCNetwork::SetFeedbackRate, nb::arg("fl"),
            "Sets the learning rate for the feedback weights Psi, on every layer.")
+      .def("set_inference_rate", &Deep::DirectKPPCNetwork::SetInferenceRate, nb::arg("ir"),
+           "Sets the inference (settling) rate on every layer.")
+      .def("set_lambda", &Deep::DirectKPPCNetwork::SetLambda, nb::arg("lmbda"),
+           "Sets the weight decay coefficient on every layer.")
       .def("set_psi_decay", &Deep::DirectKPPCNetwork::SetPsiDecay, nb::arg("decay"),
            "Sets Psi's own decay on every layer; negative keeps the legacy behavior.")
+      .def("set_use_cross_entropy", &Deep::DirectKPPCNetwork::SetUseCrossEntropy, nb::arg("enabled"),
+           "Uses softmax cross-entropy error on the terminal layer only. OFF by default.")
       .def(
           "train_step",
           [](Deep::DirectKPPCNetwork& self, FloatArray x, FloatArray y, int inference_steps)
           {
             std::vector<float> xvec(x.data(), x.data() + x.size());
             std::vector<float> yvec(y.data(), y.data() + y.size());
+            RequireLayerSize("x", xvec.size(), *self.GetLayers().front());
+            RequireLayerSize("y", yvec.size(), *self.GetTerminalLayer());
             return self.TrainStep(xvec, yvec, inference_steps);
           },
           nb::arg("x"),
@@ -979,6 +1052,7 @@ void bind_networks(nb::module_& m)
           [](Deep::DirectKPPCNetwork& self, FloatArray x, int inference_steps)
           {
             std::vector<float> xvec(x.data(), x.data() + x.size());
+            RequireLayerSize("x", xvec.size(), *self.GetLayers().front());
             std::vector<float> result = self.Predict(xvec, inference_steps);
             Deep::DirectKPPCLayer* terminal = self.GetTerminalLayer();
             return CopyToNewArray(
@@ -1203,12 +1277,7 @@ void bind_networks(nb::module_& m)
           "set_optimizer",
           [](Deep::FullPCNetwork& self, const std::string& opt)
           {
-            if (opt == "ADAM")
-              self.SetOptimizer(Deep::OptimizerType::ADAM);
-            else if (opt == "ADAMW")
-              self.SetOptimizer(Deep::OptimizerType::ADAMW);
-            else
-              self.SetOptimizer(Deep::OptimizerType::SGD);
+            self.SetOptimizer(ParseOptimizer(opt));
           },
           nb::arg("optimizer"),
           "Sets the optimizer used for the forward weights W: \"SGD\", \"ADAM\", or \"ADAMW\".")
@@ -1216,12 +1285,7 @@ void bind_networks(nb::module_& m)
           "set_psi_optimizer",
           [](Deep::FullPCNetwork& self, const std::string& opt)
           {
-            if (opt == "ADAM")
-              self.SetPsiOptimizer(Deep::OptimizerType::ADAM);
-            else if (opt == "ADAMW")
-              self.SetPsiOptimizer(Deep::OptimizerType::ADAMW);
-            else
-              self.SetPsiOptimizer(Deep::OptimizerType::SGD);
+            self.SetPsiOptimizer(ParseOptimizer(opt));
           },
           nb::arg("optimizer"),
           "Sets the optimizer used for the feedback weights Psi: \"SGD\", \"ADAM\", or \"ADAMW\".")
@@ -1235,6 +1299,8 @@ void bind_networks(nb::module_& m)
           {
             std::vector<float> xvec(x.data(), x.data() + x.size());
             std::vector<float> yvec(y.data(), y.data() + y.size());
+            RequireLayerSize("x", xvec.size(), *self.GetLayers().front());
+            RequireLayerSize("y", yvec.size(), *self.GetTerminalLayer());
             return self.TrainStep(xvec, yvec, inference_steps);
           },
           nb::arg("x"),
@@ -1249,6 +1315,7 @@ void bind_networks(nb::module_& m)
           [](Deep::FullPCNetwork& self, FloatArray x, int inference_steps)
           {
             std::vector<float> xvec(x.data(), x.data() + x.size());
+            RequireLayerSize("x", xvec.size(), *self.GetLayers().front());
             std::vector<float> result = self.Predict(xvec, inference_steps);
             Deep::FullPCLayer* terminal = self.GetTerminalLayer();
             return CopyToNewArray(
@@ -1530,12 +1597,7 @@ void bind_networks(nb::module_& m)
           "set_optimizer",
           [](Deep::FullConvPCNetwork& self, const std::string& opt)
           {
-            if (opt == "ADAM")
-              self.SetOptimizer(Deep::OptimizerType::ADAM);
-            else if (opt == "ADAMW")
-              self.SetOptimizer(Deep::OptimizerType::ADAMW);
-            else
-              self.SetOptimizer(Deep::OptimizerType::SGD);
+            self.SetOptimizer(ParseOptimizer(opt));
           },
           nb::arg("optimizer"),
           "Sets the optimizer used for the forward weights W: \"SGD\", \"ADAM\", or \"ADAMW\".")
@@ -1543,12 +1605,7 @@ void bind_networks(nb::module_& m)
           "set_psi_optimizer",
           [](Deep::FullConvPCNetwork& self, const std::string& opt)
           {
-            if (opt == "ADAM")
-              self.SetPsiOptimizer(Deep::OptimizerType::ADAM);
-            else if (opt == "ADAMW")
-              self.SetPsiOptimizer(Deep::OptimizerType::ADAMW);
-            else
-              self.SetPsiOptimizer(Deep::OptimizerType::SGD);
+            self.SetPsiOptimizer(ParseOptimizer(opt));
           },
           nb::arg("optimizer"),
           "Sets the optimizer used for the feedback weights Psi: \"SGD\", \"ADAM\", or \"ADAMW\".")
@@ -1767,6 +1824,8 @@ void bind_networks(nb::module_& m)
           {
             std::vector<float> xvec(x.data(), x.data() + x.size());
             std::vector<float> yvec(y.data(), y.data() + y.size());
+            RequireLayerSize("x", xvec.size(), *self.GetLayers().front());
+            RequireLayerSize("y", yvec.size(), *self.GetTerminalLayer());
             return self.TrainStep(xvec, yvec, steps);
           },
           nb::arg("x"),
@@ -1780,6 +1839,7 @@ void bind_networks(nb::module_& m)
           [](Deep::ConvPCNetwork& self, FloatArray x, int steps)
           {
             std::vector<float> xvec(x.data(), x.data() + x.size());
+            RequireLayerSize("x", xvec.size(), *self.GetLayers().front());
             std::vector<float> result = self.Predict(xvec, steps);
             Deep::ConvPCLayer* terminal = self.GetTerminalLayer();
             return CopyToNewArray(
@@ -1836,12 +1896,33 @@ void bind_networks(nb::module_& m)
              return "<ConvPCNetwork layers=" + std::to_string(self.GetLayers().size()) +
                     " batch_size=" + std::to_string(self.GetBatchSize()) + ">";
            })
-      .def("train_step_with_projection", &Deep::ConvPCNetwork::TrainStepWithProjection,
-           "Same as train_step(), but initializes every layer's beliefs via "
-           "a forward projection pass first.")
-      .def("predict_with_projection", &Deep::ConvPCNetwork::PredictWithProjection,
-           "Same as predict(), but initializes every layer's beliefs via a "
-           "forward projection pass first.")
+      .def(
+          "train_step_with_projection",
+          [](Deep::ConvPCNetwork& self, FloatArray x, FloatArray y, int steps)
+          {
+            std::vector<float> xvec(x.data(), x.data() + x.size());
+            std::vector<float> yvec(y.data(), y.data() + y.size());
+            RequireLayerSize("x", xvec.size(), *self.GetLayers().front());
+            RequireLayerSize("y", yvec.size(), *self.GetTerminalLayer());
+            return self.TrainStepWithProjection(xvec, yvec, steps);
+          },
+          nb::arg("x"),
+          nb::arg("y"),
+          nb::arg("steps"),
+          "Same as train_step(), but initializes every layer's beliefs via "
+          "a forward projection pass first.")
+      .def(
+          "predict_with_projection",
+          [](Deep::ConvPCNetwork& self, FloatArray x, int steps)
+          {
+            std::vector<float> xvec(x.data(), x.data() + x.size());
+            RequireLayerSize("x", xvec.size(), *self.GetLayers().front());
+            return self.PredictWithProjection(xvec, steps);
+          },
+          nb::arg("x"),
+          nb::arg("steps"),
+          "Same as predict(), but initializes every layer's beliefs via a "
+          "forward projection pass first.")
       .def("project_forward", &Deep::ConvPCNetwork::ProjectForward,
            "Seeds hidden layers from a genuine forward pass through current "
            "weights, instead of zero-init. Call after clamp_input(), before "
@@ -1918,12 +1999,7 @@ void bind_networks(nb::module_& m)
           "set_optimizer",
           [](Deep::SimpleConvPCNetwork& self, const std::string& opt)
           {
-            if (opt == "ADAM")
-              self.SetOptimizer(Deep::OptimizerType::ADAM);
-            else if (opt == "ADAMW")
-              self.SetOptimizer(Deep::OptimizerType::ADAMW);
-            else
-              self.SetOptimizer(Deep::OptimizerType::SGD);
+            self.SetOptimizer(ParseOptimizer(opt));
           },
           nb::arg("optimizer"),
           "Sets the optimizer: ADAM, ADAMW, or SGD. Call BEFORE compile().")
@@ -1970,6 +2046,8 @@ void bind_networks(nb::module_& m)
           {
             std::vector<float> xvec(x.data(), x.data() + x.size());
             std::vector<float> yvec(y.data(), y.data() + y.size());
+            RequireLayerSize("x", xvec.size(), *self.GetLayers().front());
+            RequireLayerSize("y", yvec.size(), *self.GetTerminalLayer());
             return self.TrainStep(xvec, yvec, steps);
           },
           nb::arg("x"),
@@ -1983,6 +2061,7 @@ void bind_networks(nb::module_& m)
           [](Deep::SimpleConvPCNetwork& self, FloatArray x, int steps)
           {
             std::vector<float> xvec(x.data(), x.data() + x.size());
+            RequireLayerSize("x", xvec.size(), *self.GetLayers().front());
             std::vector<float> result = self.Predict(xvec, steps);
             Deep::SimpleConvPCLayer* terminal = self.GetTerminalLayer();
             return CopyToNewArray(
@@ -2041,12 +2120,33 @@ void bind_networks(nb::module_& m)
              return "<SimpleConvPCNetwork layers=" + std::to_string(self.GetLayers().size()) +
                     " batch_size=" + std::to_string(self.GetBatchSize()) + ">";
            })
-      .def("train_step_with_projection", &Deep::SimpleConvPCNetwork::TrainStepWithProjection,
-           "Same as train_step(), but initializes every layer's beliefs via "
-           "a forward projection pass first.")
-      .def("predict_with_projection", &Deep::SimpleConvPCNetwork::PredictWithProjection,
-           "Same as predict(), but initializes every layer's beliefs via a "
-           "forward projection pass first.")
+      .def(
+          "train_step_with_projection",
+          [](Deep::SimpleConvPCNetwork& self, FloatArray x, FloatArray y, int steps)
+          {
+            std::vector<float> xvec(x.data(), x.data() + x.size());
+            std::vector<float> yvec(y.data(), y.data() + y.size());
+            RequireLayerSize("x", xvec.size(), *self.GetLayers().front());
+            RequireLayerSize("y", yvec.size(), *self.GetTerminalLayer());
+            return self.TrainStepWithProjection(xvec, yvec, steps);
+          },
+          nb::arg("x"),
+          nb::arg("y"),
+          nb::arg("steps"),
+          "Same as train_step(), but initializes every layer's beliefs via "
+          "a forward projection pass first.")
+      .def(
+          "predict_with_projection",
+          [](Deep::SimpleConvPCNetwork& self, FloatArray x, int steps)
+          {
+            std::vector<float> xvec(x.data(), x.data() + x.size());
+            RequireLayerSize("x", xvec.size(), *self.GetLayers().front());
+            return self.PredictWithProjection(xvec, steps);
+          },
+          nb::arg("x"),
+          nb::arg("steps"),
+          "Same as predict(), but initializes every layer's beliefs via a "
+          "forward projection pass first.")
       .def("project_forward", &Deep::SimpleConvPCNetwork::ProjectForward,
            "Seeds hidden layers from a genuine forward pass through current "
            "weights, instead of zero-init. Call after clamp_input(), before "

@@ -36,12 +36,6 @@ def export_onnx(net: Any, path: str, dynamic_batch: bool = True) -> None:
         raise ImportError("ONNX export needs the onnx package (pip install onnx).") from error
 
     layers = architecture_to_json(net.architecture)
-    if type(net).__name__ == "GaussSeidelPCN":
-        # It has no separate terminal layer: its output is the last layer's belief, which is the previous
-        # layer's prediction, so the last Linear never takes part in predict().
-        if len(layers) < 2:
-            raise ValueError("A GaussSeidelPCN needs at least two Linear layers to export.")
-        layers = layers[:-1]
     convolutional = any(layer["kind"] == "convolution" for layer in layers)
     if convolutional and any(layer["kind"] != "convolution" for layer in layers):
         raise NotImplementedError("ONNX export does not support mixing dense and convolution layers.")

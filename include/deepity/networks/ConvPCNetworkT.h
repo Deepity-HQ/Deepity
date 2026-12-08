@@ -1,4 +1,5 @@
 #pragma once
+#include <deepity/utils/RandomizeDistribution.h>
 #include <deepity/backend/BackendT.h>
 #include <deepity/layers/ConvPCLayerT.h>
 #include <deepity/utils/DeviceMemoryArena.h>
@@ -86,8 +87,9 @@ public:
 #endif
   }
 
-  void RandomizeWeights(std::mt19937& rng, const char* distribution = "normal") noexcept
+  void RandomizeWeights(std::mt19937& rng, const char* distribution = "normal")
   {
+    ValidateDistribution(distribution);
     for (auto& l : layers)
       l->RandomizeWeights(rng, distribution);
   }
@@ -197,6 +199,7 @@ public:
     for (size_t i = 0; i + 1 < layers.size(); ++i)
     {
       layers[i]->ComputeMuOnly();
+      layers[i]->MarkMuFresh(); // the first CalculateState() reuses this mu
 
       if (layers[i + 1]->IsClamped())
         continue;
@@ -234,6 +237,8 @@ public:
   {
     ResetState();
     Clamp(x);
+    // ProjectForward() leaves every error at exactly zero, so settling changes nothing.
+    inferenceSteps = 0;
 
     ProjectForward();
     for (int t = 0; t < inferenceSteps; ++t)

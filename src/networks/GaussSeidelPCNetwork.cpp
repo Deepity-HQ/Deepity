@@ -1,3 +1,4 @@
+#include <deepity/utils/RandomizeDistribution.h>
 #include <deepity/backend/Backend.h>
 #include <deepity/networks/GaussSeidelPCNetwork.h>
 #include <iostream>
@@ -33,6 +34,7 @@ void GaussSeidelPCNetwork::AddLayer(int size, int nextSize, float lr, float ir, 
 
 void GaussSeidelPCNetwork::RandomizeWeights(std::mt19937& rng, const char* distribution)
 {
+  ValidateDistribution(distribution);
   for (auto& l : layers)
     l->RandomizeWeights(rng, distribution);
 }
@@ -251,6 +253,9 @@ std::vector<float> GaussSeidelPCNetwork::Predict(const std::vector<float>& x, in
 {
   ResetState();
   Clamp(x);
+  // ProjectForward() leaves every error at exactly zero, so settling changes nothing and a plain
+  // forward pass gives the same bits. Zeroing the count also keeps the graph cache key stable.
+  inferenceSteps = 0;
 
   auto settleAndProject = [&]()
   {

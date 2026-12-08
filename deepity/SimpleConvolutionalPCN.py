@@ -4,7 +4,7 @@ from ._backend import dy
 from ._serialization import ModelFileMixin
 from ._interop import InputArray, to_numpy
 from .layer import Layer, Convolution, Activation
-from .utils import _fit_with_progress
+from .utils import _fit_with_progress, _with_conv_sink
 from typing import Optional
 import numpy as np
 import numpy.typing as npt
@@ -40,6 +40,7 @@ class SimpleConvolutionalPCN(ModelFileMixin, dy.SimpleConvPCNetwork):
         self._configured = False
 
         self._validate_architecture()
+        self.architecture = _with_conv_sink(self.architecture, self.input_shape, "SimpleConvolutionalPCN")
 
     def _validate_architecture(self) -> None:
         if not self.architecture:
@@ -113,7 +114,7 @@ class SimpleConvolutionalPCN(ModelFileMixin, dy.SimpleConvPCNetwork):
         lmbda: float = 1e-2,
         optimizer: str = "SGD",
         center_weights: bool = False,
-    ) -> None:
+    ) -> "SimpleConvolutionalPCN":
         """
         Configure network hyperparameters and initialize the backend.
         Must be called once, before train_step()/predict().
@@ -124,6 +125,8 @@ class SimpleConvolutionalPCN(ModelFileMixin, dy.SimpleConvPCNetwork):
         @param optimizer Optimizer used for the forward weights.
         @param center_weights Re-center each layer's W rows after every weight update.
         """
+        if self._configured or len(self.layers):  # a failed first attempt leaves its layers behind
+            raise RuntimeError("configure() was already called, or failed part-way: its structure is fixed once built. Build a new network, or use the set_* methods.")
 
         self._learning_rate = learning_rate
         self._inference_rate = inference_rate
@@ -145,6 +148,7 @@ class SimpleConvolutionalPCN(ModelFileMixin, dy.SimpleConvPCNetwork):
         self._configured = True
         self.set_center_weights(center_weights)
 
+        return self
 
     def _current_hyperparameters(self) -> dict:
         return {"learning_rate": self._learning_rate, "inference_rate": self._inference_rate, "lmbda": self._lambda, "optimizer": self._optimizer, "center_weights": self._center_weights}
@@ -231,8 +235,8 @@ class SimpleConvolutionalPCN(ModelFileMixin, dy.SimpleConvPCNetwork):
         X: InputArray,
         steps: int,
     ) -> npt.NDArray[np.float32]:
-        """Same as predict(), but initializes every layer's beliefs
-        via a forward projection pass first."""
+        """Same as predict(), but initializes every layer's beliefs via a forward projection
+        pass first. That pass is the whole answer, so `steps` has no effect."""
         self._require_configured()
         return super().predict_with_projection(
             to_numpy(X, np.float32).flatten(),

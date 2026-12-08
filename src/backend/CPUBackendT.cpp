@@ -3,7 +3,9 @@
 #include <cstring>
 #include <limits>
 #include <vector>
+#include <algorithm>
 #include <deepity/backend/CPUBackendT.h>
+#include <deepity/utils/ChunkSeed.h>
 #include <deepity/utils/MemoryArena.h> // Deep::detail::Aligned{Alloc,Free}Portable
 #include <deepity/utils/QuantFormat.h>
 #include <hwy/base.h> // hwy::ConvertScalarTo, see this file's generic decode/encode casts below
@@ -89,20 +91,15 @@ template <typename T, typename AccumT>
 void CPUBackendT<T, AccumT>::RandomizeNormal(T* buf, size_t n, AccumT mean, AccumT stddev,
                                              uint32_t seed) noexcept
 {
-  std::mt19937 seedGenerator(seed);
-  std::uniform_int_distribution<uint32_t> seedDist;
-
-  std::vector<uint32_t> seeds(omp_get_max_threads());
-  for (auto& s : seeds)
-    s = seedDist(seedGenerator);
-
-#pragma omp parallel if (!omp_in_parallel())
+  // One RNG per fixed-size chunk, seeded from (seed, chunk): the values don't depend on the thread count.
+  const ptrdiff_t chunks = (ptrdiff_t)((n + kRandomChunk - 1) / kRandomChunk);
+#pragma omp parallel for schedule(static) if (chunks > 1 && !omp_in_parallel())
+  for (ptrdiff_t c = 0; c < chunks; ++c)
   {
-    std::mt19937 rng(seeds[omp_get_thread_num()]);
+    std::mt19937 rng(ChunkSeed(seed, (size_t)c));
     std::normal_distribution<AccumT> dist(mean, stddev);
-
-#pragma omp for
-    for (ptrdiff_t i = 0; i < (ptrdiff_t)n; ++i)
+    const size_t end = std::min(n, ((size_t)c + 1) * kRandomChunk);
+    for (size_t i = (size_t)c * kRandomChunk; i < end; ++i)
       buf[i] = hwy::ConvertScalarTo<T>(dist(rng));
   }
 }
@@ -111,20 +108,15 @@ template <typename T, typename AccumT>
 void CPUBackendT<T, AccumT>::RandomizeUniform(T* buf, size_t n, AccumT min, AccumT max,
                                               uint32_t seed) noexcept
 {
-  std::mt19937 seedGenerator(seed);
-  std::uniform_int_distribution<uint32_t> seedDist;
-
-  std::vector<uint32_t> seeds(omp_get_max_threads());
-  for (auto& s : seeds)
-    s = seedDist(seedGenerator);
-
-#pragma omp parallel if (!omp_in_parallel())
+  // One RNG per fixed-size chunk, seeded from (seed, chunk): the values don't depend on the thread count.
+  const ptrdiff_t chunks = (ptrdiff_t)((n + kRandomChunk - 1) / kRandomChunk);
+#pragma omp parallel for schedule(static) if (chunks > 1 && !omp_in_parallel())
+  for (ptrdiff_t c = 0; c < chunks; ++c)
   {
-    std::mt19937 rng(seeds[omp_get_thread_num()]);
+    std::mt19937 rng(ChunkSeed(seed, (size_t)c));
     std::uniform_real_distribution<AccumT> dist(min, max);
-
-#pragma omp for
-    for (ptrdiff_t i = 0; i < (ptrdiff_t)n; ++i)
+    const size_t end = std::min(n, ((size_t)c + 1) * kRandomChunk);
+    for (size_t i = (size_t)c * kRandomChunk; i < end; ++i)
       buf[i] = hwy::ConvertScalarTo<T>(dist(rng));
   }
 }

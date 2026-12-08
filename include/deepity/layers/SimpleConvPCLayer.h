@@ -188,6 +188,14 @@ public:
   void InvalidateMuCache() noexcept
   {
     muCacheValid = false;
+    muFresh = false;
+  }
+
+  /// @brief Declares that the last ComputeMuOnly() used the current z and weights, so the next
+  /// CalculateState() reuses that mu. Anything that changes z or the weights clears it.
+  void MarkMuFresh() noexcept
+  {
+    muFresh = true;
   }
 
   /// @brief Sets the layer immediately above this one in the network.
@@ -313,6 +321,7 @@ private:
 
   float* cachedMu = nullptr;
   bool muCacheValid = false;
+  bool muFresh = false; ///< mu/preact were just computed from the current z and weights; the next CalculateState() skips recomputing them.
 
   // mu's pre-activation value, snapshotted in ComputeMuOnly() right
   // before Activation() overwrites mu in place.

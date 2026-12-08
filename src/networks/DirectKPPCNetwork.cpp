@@ -1,8 +1,8 @@
+#include <deepity/utils/RandomizeDistribution.h>
 #include <deepity/networks/DirectKPPCNetwork.h>
+#include <deepity/utils/DenormalGuard.h>
 #include <iostream>
-#include <pmmintrin.h>
 #include <stdexcept>
-#include <xmmintrin.h>
 
 namespace Deep
 {
@@ -31,6 +31,7 @@ void DirectKPPCNetwork::AddLayer(size_t size, size_t nextSize, size_t terminalSi
 
 void DirectKPPCNetwork::RandomizeWeights(std::mt19937& rng, const char* distribution)
 {
+  ValidateDistribution(distribution);
   for (auto& l : layers)
     l->RandomizeWeights(rng, distribution);
 }
@@ -513,6 +514,7 @@ void DirectKPPCNetwork::UpdateWeightsImpl() noexcept
 float DirectKPPCNetwork::TrainStep(const std::vector<float>& x, const std::vector<float>& y,
                                    int inferenceSteps)
 {
+  DenormalGuard denormals;
   ResetState();
   Clamp(x);
   // Moved BEFORE ProjectForward(), required for ProjectForward's
@@ -604,8 +606,12 @@ float DirectKPPCNetwork::TrainStep(const std::vector<float>& x, const std::vecto
 
 std::vector<float> DirectKPPCNetwork::Predict(const std::vector<float>& x, int inferenceSteps)
 {
+  DenormalGuard denormals;
   ResetState();
   Clamp(x);
+  // ProjectForward() leaves every error at exactly zero, so settling changes nothing. With
+  // cross-entropy it also stops the terminal drifting from logits toward probabilities.
+  inferenceSteps = 0;
 
   // Pure forward/settling work, reading only the buffers Clamp() just
   // filled -- no DirectFeedbackUpdate(), no UpdateWeights(), no
@@ -683,11 +689,7 @@ void DirectKPPCNetwork::Compile()
         std::to_string(layers.back()->GetInputSize()) + ").");
   }
 
-#pragma omp parallel
-  {
-    _MM_SET_FLUSH_ZERO_MODE(_MM_FLUSH_ZERO_ON);
-    _MM_SET_DENORMALS_ZERO_MODE(_MM_DENORMALS_ZERO_ON);
-  }
+  FlushDenormalsOnWorkers();
 
   // Detect the batched-GPU fast path's eligible run -- see its member
   // doc comments in the header for what this means and why it's scoped
@@ -729,6 +731,7 @@ void DirectKPPCNetwork::Compile()
       batchedRunWidth = H;
     }
   }
+  detectedBatchedRunCount = batchedRunCount;
 
   size_t total_floats_needed = 0;
   for (size_t i = 0; i < layers.size(); ++i)

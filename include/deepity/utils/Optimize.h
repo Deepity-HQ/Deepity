@@ -20,6 +20,7 @@ extern "C"
   /// @brief OpenBLAS's own thread-count setter, declared directly since
   /// OpenBLAS ships no public header for it in this build.
   void openblas_set_num_threads(int num_threads);
+  int openblas_get_num_threads(void);
 }
 #endif
 
@@ -100,15 +101,9 @@ inline size_t AutoBatchSize(size_t inSize, size_t outSize)
   return pow2;
 }
 
-/// @brief Sets OpenMP's (and the BLAS library's) thread count for the
-/// given batch size, memoized so it's a no-op if the target hasn't
-/// changed since the last call. Small batches get 1 thread; larger
-/// batches scale up to a capped optimum of 16.
-/// @param batchSize The batch size about to be processed.
-static inline void DynamicThread(int batchSize) noexcept
+/// @brief Best thread count for a batch size: 1 for small batches, scaling up to a cap of 16.
+static inline int TargetThreads(int batchSize) noexcept
 {
-  static int currentThreads = -1;
-
   const int THRESHOLD = 32;
   int maxProcs = omp_get_num_procs();
 
@@ -116,18 +111,27 @@ static inline void DynamicThread(int batchSize) noexcept
       (batchSize < 1024) ? 6 : 8 + (batchSize / 1024) * 4; // 6 @ <1024, ~12 @ 2048, ~16 @ 4096
   const int MAX_USEFUL_THREADS = std::min(scaled, 16);
 
-  int targetThreads = (batchSize < THRESHOLD) ? 1 : std::min(maxProcs, MAX_USEFUL_THREADS);
+  return (batchSize < THRESHOLD) ? 1 : std::min(maxProcs, MAX_USEFUL_THREADS);
+}
 
-  if (currentThreads != targetThreads)
-  {
+/// @brief Sets OpenMP's and the BLAS library's thread count for the given batch size. Compares
+/// against the live counts, so it is a cheap no-op when they already match. It changes the whole
+/// process: a network calls it at the start of each step so its own batch size wins over whichever
+/// network was built last.
+/// @param batchSize The batch size about to be processed.
+static inline void DynamicThread(int batchSize) noexcept
+{
+  const int targetThreads = TargetThreads(batchSize);
+
+  if (omp_get_max_threads() != targetThreads)
     omp_set_num_threads(targetThreads);
 #ifdef DEEPITY_USE_MKL
+  if (mkl_get_max_threads() != targetThreads)
     mkl_set_num_threads(targetThreads);
 #else
+  if (openblas_get_num_threads() != targetThreads)
     openblas_set_num_threads(targetThreads);
 #endif
-    currentThreads = targetThreads;
-  }
 }
 
 /// @brief Horizontal sum of all 8 lanes of an AVX2 register.

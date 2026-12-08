@@ -1,3 +1,4 @@
+#include <deepity/utils/RandomizeDistribution.h>
 #include <deepity/backend/Backend.h>
 #include <deepity/networks/ConvPCNetwork.h>
 #include <iostream>
@@ -82,8 +83,9 @@ void ConvPCNetwork::Compile()
 #endif
 }
 
-void ConvPCNetwork::RandomizeWeights(std::mt19937& rng, const char* distribution) noexcept
+void ConvPCNetwork::RandomizeWeights(std::mt19937& rng, const char* distribution)
 {
+  ValidateDistribution(distribution);
   for (auto& l : layers)
     l->RandomizeWeights(rng, distribution);
 }
@@ -282,6 +284,7 @@ void ConvPCNetwork::ProjectForward() noexcept
   for (size_t i = 0; i + 1 < layers.size(); ++i)
   {
     layers[i]->ComputeMuOnly();
+    layers[i]->MarkMuFresh(); // the first CalculateState() reuses this mu
 
     // Don't overwrite an already-clamped layer's target with a
     // forward-projected guess.
@@ -385,6 +388,8 @@ std::vector<float> ConvPCNetwork::PredictWithProjection(const std::vector<float>
 {
   ResetState();
   Clamp(x);
+  // ProjectForward() leaves every error at exactly zero, so settling changes nothing.
+  inferenceSteps = 0;
 
   auto settleAndProject = [&]()
   {

@@ -53,8 +53,7 @@ with tempfile.TemporaryDirectory() as tmp:
             check(np.allclose(got, want, atol=1e-5), f"{cls.__name__} {act.__name__}: onnxruntime matches predict(x, 0)")
             check(session.run(None, {"x": x[:3]})[0].shape == (3, 4), f"{cls.__name__} {act.__name__}: batch size is dynamic")
 
-    # GaussSeidelPCN has no separate terminal layer: its output is the previous layer's prediction, so the
-    # exported graph ends one layer earlier and matches predict at any step count.
+    # GaussSeidelPCN predicts through every Linear, so the exported graph matches predict at any step count.
     for act in (dp.ReLU, dp.TanH, dp.Sigmoid, dp.GeLU):
         net = dp.GaussSeidelPCN(dp.Linear(12, 10), act(), dp.Linear(10, 6), act(), dp.Linear(6, 4), batch_size=8)
         net.configure(learning_rate=1e-3, inference_rate=0.1)

@@ -16,6 +16,35 @@ from rich.progress import (
 )
 
 
+def _with_conv_sink(architecture, input_shape, name: str):
+    """Checks every convolution's output size and returns the architecture ending in the output
+    layer Convolution(0, 1, 1) that holds the network's predictions, adding it if the user left it out."""
+    from .layer import Convolution
+
+    _, height, width = input_shape
+    count = 0
+
+    for layer in architecture:
+        if not isinstance(layer, Convolution):
+            continue
+
+        if layer.out_channels == 0:
+            return architecture
+
+        count += 1
+        height = (height + 2 * layer.pad_h - layer.kernel_h) // layer.stride_h + 1
+        width = (width + 2 * layer.pad_w - layer.kernel_w) // layer.stride_w + 1
+
+        if height < 1 or width < 1:
+            raise ValueError(
+                f"{name}: convolution {count} (kernel {layer.kernel_h}x{layer.kernel_w}, stride "
+                f"{layer.stride_h}x{layer.stride_w}, padding {layer.pad_h}x{layer.pad_w}) is larger than "
+                f"its input, so the output would be empty."
+            )
+
+    return (*architecture, Convolution(0, 1, 1))
+
+
 def _fit_with_progress(
     net,
     X: npt.NDArray[np.float32],
@@ -40,6 +69,12 @@ def _fit_with_progress(
     if n == 0:
         raise ValueError("Training data cannot be empty.")
 
+    if len(Y) != n:
+        raise ValueError(f"X has {n} samples but Y has {len(Y)}.")
+
+    if epochs < 1:
+        raise ValueError(f"epochs must be at least 1, got {epochs}.")
+
     if n % bsz != 0:
         raise ValueError(
             f"Number of samples ({n}) must be divisible by "
@@ -47,6 +82,7 @@ def _fit_with_progress(
         )
 
     n_batches = n // bsz
+    prior_lr = getattr(net, "_learning_rate", None)  # fit() must not leave the decayed rate behind
 
     console.print(
         f"\n[bold cyan]Training[/bold cyan] [dim]|[/dim] {epochs} epochs "
@@ -71,72 +107,71 @@ def _fit_with_progress(
         console=console,
     )
 
-    with progress:
-        epoch_task = progress.add_task(
-            "[bold]Epochs",
-            total=epochs,
-            stats="",
-        )
-
-        batch_task = progress.add_task(
-            "  Batches",
-            total=n_batches,
-            stats="",
-        )
-
-        for epoch in range(epochs):
-            current_lr = initial_lr * (decay_rate ** epoch)
-            net.set_learning_rate(current_lr)
-
-            if shuffle:
-                indices = np.random.permutation(n)
-                X_shuf = X[indices]
-                Y_shuf = Y[indices]
-            else:
-                X_shuf = X
-                Y_shuf = Y
-
-            epoch_energy = 0.0
-
-            progress.reset(
-                batch_task,
-                total=n_batches,
+    try:
+        with progress:
+            epoch_task = progress.add_task(
+                "[bold]Epochs",
+                total=epochs,
+                stats="",
             )
 
-            for b in range(n_batches):
-                start = b * bsz
-                end = start + bsz
+            batch_task = progress.add_task(
+                "  Batches",
+                total=n_batches,
+                stats="",
+            )
 
-                X_batch = X_shuf[start:end]
-                Y_batch = Y_shuf[start:end]
+            for epoch in range(epochs):
+                current_lr = initial_lr * (decay_rate ** epoch)
+                if epoch == 0 or decay_rate != 1.0:  # a changed rate makes a GPU network re-record its graph
+                    net.set_learning_rate(current_lr)
 
-                energy = net.train_step(
-                    X_batch,
-                    Y_batch,
-                    steps,
+                indices = np.random.permutation(n) if shuffle else np.arange(n)
+
+                epoch_energy = 0.0
+
+                progress.reset(
+                    batch_task,
+                    total=n_batches,
                 )
 
-                epoch_energy += energy
-                avg_so_far = epoch_energy / (b + 1)
+                for b in range(n_batches):
+                    start = b * bsz
+                    end = start + bsz
+
+                    X_batch = X[indices[start:end]]
+                    Y_batch = Y[indices[start:end]]
+
+                    energy = net.train_step(
+                        X_batch,
+                        Y_batch,
+                        steps,
+                    )
+
+                    epoch_energy += energy
+                    avg_so_far = epoch_energy / (b + 1)
+
+                    progress.update(
+                        batch_task,
+                        advance=1,
+                        stats=(
+                            f"lr={current_lr:.5f}  "
+                            f"energy={energy:8.2f}  "
+                            f"avg={avg_so_far:8.2f}"
+                        ),
+                    )
 
                 progress.update(
-                    batch_task,
+                    epoch_task,
                     advance=1,
                     stats=(
-                        f"lr={current_lr:.5f}  "
-                        f"energy={energy:8.2f}  "
-                        f"avg={avg_so_far:8.2f}"
+                        f"epoch {epoch + 1} "
+                        f"avg energy = {epoch_energy / n_batches:.4f}"
                     ),
                 )
-
-            progress.update(
-                epoch_task,
-                advance=1,
-                stats=(
-                    f"epoch {epoch + 1} "
-                    f"avg energy = {epoch_energy / n_batches:.4f}"
-                ),
-            )
+    finally:
+        if prior_lr is not None and net._learning_rate != prior_lr:
+            net.set_learning_rate(prior_lr)
 
     console.print(
         "\n[bold green]✓ Training complete.[/bold green]\n"

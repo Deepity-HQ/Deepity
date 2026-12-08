@@ -140,6 +140,24 @@ class GaussSeidelPCN(ModelFileMixin, dy.GaussSeidelPCNetwork):
                 activation_deriv="d" + activation,
             )
 
+        # Terminal (sink) layer: without it the last layer's state is the previous layer's prediction,
+        # so the last Linear's output width never exists and predict() returns a hidden state.
+        terminal_size = next(
+            component.out_n
+            for component in reversed(self.architecture)
+            if isinstance(component, Linear)
+        )
+
+        super().add_layer(
+            terminal_size,
+            0,
+            lr=self._learning_rate,
+            ir=self._inference_rate,
+            lmbda=self._lambda,
+            activation="linear",
+            activation_deriv="dlinear",
+        )
+
     def configure(
         self,
         learning_rate: float = 1e-6,
@@ -147,7 +165,7 @@ class GaussSeidelPCN(ModelFileMixin, dy.GaussSeidelPCNetwork):
         lmbda: float = 1e-2,
         optimizer: str = "SGD",
         center_weights: bool = False,
-    ) -> None:
+    ) -> "GaussSeidelPCN":
         """
         Configure the network and build its backend layers.
 
@@ -160,7 +178,7 @@ class GaussSeidelPCN(ModelFileMixin, dy.GaussSeidelPCNetwork):
             State-inference rate used during settling.
 
         lmbda:
-            Precision/regularization parameter for PC layers.
+            Weight decay (L2 regularization) coefficient.
 
         optimizer:
             Optimizer to use: SGD, ADAM, or ADAMW.
@@ -168,6 +186,8 @@ class GaussSeidelPCN(ModelFileMixin, dy.GaussSeidelPCNetwork):
         center_weights:
             Re-center each layer's W rows after every weight update.
         """
+        if self._configured or len(self.layers):  # a failed first attempt leaves its layers behind
+            raise RuntimeError("configure() was already called, or failed part-way: its structure is fixed once built. Build a new network, or use the set_* methods.")
 
         self._learning_rate = learning_rate
         self._inference_rate = inference_rate
@@ -187,6 +207,7 @@ class GaussSeidelPCN(ModelFileMixin, dy.GaussSeidelPCNetwork):
         self._configured = True
         self.set_center_weights(center_weights)
 
+        return self
 
     def _current_hyperparameters(self) -> dict:
         return {"learning_rate": self._learning_rate, "inference_rate": self._inference_rate, "lmbda": self._lambda, "optimizer": self._optimizer, "center_weights": self._center_weights}
@@ -250,6 +271,8 @@ class GaussSeidelPCN(ModelFileMixin, dy.GaussSeidelPCNetwork):
 
         Hidden layers are reset for each batch and then settled using
         Gauss-Seidel dynamics.
+
+        @return Total settling energy accumulated over `steps`.
         """
 
         self._require_configured()
@@ -286,7 +309,8 @@ class GaussSeidelPCN(ModelFileMixin, dy.GaussSeidelPCNetwork):
         X: InputArray,
         steps: int,
     ) -> npt.NDArray[np.float32]:
-        """Settle the network and return the terminal-layer beliefs."""
+        """Return the terminal-layer beliefs. This is one forward pass and `steps` has no effect,
+        because the forward projection leaves every error at zero."""
 
         self._require_configured()
 

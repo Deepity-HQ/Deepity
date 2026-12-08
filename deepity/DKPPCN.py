@@ -56,6 +56,7 @@ class DKPPCN(dy.DirectKPPCNetwork):
         self._optimizer: Optional[str] = None
         self._psi_optimizer: Optional[str] = None
         self._flags: dict = {}
+        self._configured = False
         self.default_inference_steps: int = 1
         self.card: Optional[dict] = None
 
@@ -157,9 +158,11 @@ class DKPPCN(dy.DirectKPPCNetwork):
         psi_optimizer: str = "SGD",
         center_weights: bool = False,
         psi_decay: Optional[float] = None,
+        use_cross_entropy: bool = False,
     ) -> "DKPPCN":
         """
-        Configure and initialize the DKP network.
+        Configure and initialize the DKP network. Calling it again keeps the layers and weights
+        and applies the new settings.
 
         Parameters
         ----------
@@ -193,6 +196,12 @@ class DKPPCN(dy.DirectKPPCNetwork):
             with ADAMW, each step subtracts feedback_rate * psi_decay * Psi, so larger values
             (0.1 to 1) are needed. If None, Psi follows the optimizer's default: no decay with
             SGD, `lmbda` with ADAMW.
+
+        use_cross_entropy:
+            Use softmax cross-entropy error on the output layer: the error is softmax(output) - target
+            instead of output - target. That error trains the output weights and is what Psi carries
+            to the hidden layers. Use it for classification and next-token prediction. Can be toggled
+            later with set_use_cross_entropy().
         """
         self._learning_rate = learning_rate
         self._inference_rate = inference_rate
@@ -201,17 +210,27 @@ class DKPPCN(dy.DirectKPPCNetwork):
         self._optimizer = optimizer
         self._psi_optimizer = psi_optimizer
 
-        self._build_backend()
-
+        if not self._configured and len(self.layers):  # a failed first attempt leaves its layers behind
+            raise RuntimeError("configure() failed part-way earlier. Build a new network.")
+        if self._configured:  # reconfigure: keep the layers and weights, apply the new settings
+            self.set_learning_rate(learning_rate)
+            self.set_inference_rate(inference_rate)
+            self.set_feedback_rate(feedback_rate)
+            self.set_lambda(lmbda)
+        else:
+            self._build_backend()
         self.set_optimizer(optimizer)
         self.set_psi_optimizer(psi_optimizer)
 
-        self.compile()
-        if not getattr(self, "_defer_randomize", False):  # set by dp.load, which overwrites every weight
-            self.randomize_weights()
+        if not self._configured:
+            self.compile()
+            if not getattr(self, "_defer_randomize", False):  # set by dp.load, which overwrites every weight
+                self.randomize_weights()
+            self._configured = True
         self.set_center_weights(center_weights)
         self.set_psi_decay(-1.0 if psi_decay is None else psi_decay)
-        self._flags = {"center_weights": center_weights, "psi_decay": psi_decay}
+        self._flags = {"center_weights": center_weights, "psi_decay": psi_decay, "use_cross_entropy": False}
+        self.set_use_cross_entropy(use_cross_entropy)
 
         return self
 
@@ -246,6 +265,12 @@ class DKPPCN(dy.DirectKPPCNetwork):
 
         self._flags["psi_decay"] = None if decay < 0 else decay
 
+    def set_use_cross_entropy(self, enabled: bool) -> None:
+        """Use softmax cross-entropy error on the output layer (softmax(output) - target)."""
+        super().set_use_cross_entropy(enabled)
+
+        self._flags["use_cross_entropy"] = enabled
+
     def set_learning_rate(self, learning_rate: float) -> None:
         """Set the learning rate for the forward weights W."""
         super().set_learning_rate(learning_rate)
@@ -260,10 +285,15 @@ class DKPPCN(dy.DirectKPPCNetwork):
 
     def set_inference_rate(self, inference_rate: float) -> None:
         """Set the inference/settling rate."""
-        for layer in self.layers:
-            layer.set_inference_rate(inference_rate)
+        super().set_inference_rate(inference_rate)
 
         self._inference_rate = inference_rate
+
+    def set_lambda(self, lmbda: float) -> None:
+        """Set the weight decay coefficient."""
+        super().set_lambda(lmbda)
+
+        self._lambda = lmbda
 
     def compile(self) -> None:
         """Allocate backend buffers for the network built by
@@ -351,8 +381,9 @@ class DKPPCN(dy.DirectKPPCNetwork):
         X: InputArray,
         inference_steps: Optional[int] = None,
     ) -> npt.NDArray[np.float32]:
-        """Run inference on `X`, settling for `inference_steps` iterations (default: the model's
-        `default_inference_steps`, which a loaded model file sets).
+        """Run inference on `X` (default steps: the model's `default_inference_steps`, which a
+        loaded model file sets). This is one forward pass and `inference_steps` has no effect,
+        because the forward projection leaves every error at zero.
         @return The terminal layer's beliefs."""
         self._require_configured()
 

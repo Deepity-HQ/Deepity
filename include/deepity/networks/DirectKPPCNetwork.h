@@ -5,6 +5,7 @@
 #include <deepity/utils/MemoryArena.h>
 #include <memory>
 #include <random>
+#include <stdexcept>
 #include <vector>
 
 /**
@@ -121,12 +122,14 @@ public:
   /// @brief Sets the optimizer used for W updates, on every layer.
   void SetOptimizer(OptimizerType o) noexcept
   {
+    graphCaptured = false; // a captured graph bakes in rates, optimizers and the batched path
     for (auto& layer : layers)
       layer->SetOptimizer(o);
   }
   /// @brief Sets the optimizer used for Psi updates, on every layer.
   void SetPsiOptimizer(OptimizerType o) noexcept
   {
+    graphCaptured = false; // a captured graph bakes in rates, optimizers and the batched path
     for (auto& layer : layers)
       layer->SetPsiOptimizer(o);
   }
@@ -136,21 +139,46 @@ public:
   /// @brief Sets the learning rate used for W updates, on every layer.
   void SetLearningRate(float lr) noexcept
   {
+    graphCaptured = false; // a captured graph bakes in rates, optimizers and the batched path
     for (auto& layer : layers)
       layer->SetLearningRate(lr);
   }
   /// @brief Sets the learning rate used for Psi updates, on every layer.
   void SetFeedbackRate(float fl) noexcept
   {
+    graphCaptured = false; // a captured graph bakes in rates, optimizers and the batched path
     for (auto& layer : layers)
       layer->SetFeedbackRate(fl);
+  }
+
+  /// @brief Sets the inference (settling) rate on every layer.
+  void SetInferenceRate(float ir) noexcept
+  {
+    graphCaptured = false; // a captured graph bakes in rates, optimizers and the batched path
+    for (auto& layer : layers)
+      layer->SetInferenceRate(ir);
+  }
+  /// @brief Sets the weight decay coefficient on every layer.
+  void SetLambda(float lmbda) noexcept
+  {
+    graphCaptured = false; // a captured graph bakes in rates, optimizers and the batched path
+    for (auto& layer : layers)
+      layer->SetLambda(lmbda);
   }
 
   /// @brief Sets Psi's own decay on every layer (negative restores the legacy behavior).
   void SetPsiDecay(float decay) noexcept
   {
+    graphCaptured = false; // a captured graph bakes in rates, optimizers and the batched path
     for (auto& layer : layers)
       layer->SetPsiDecay(decay);
+  }
+
+  /// @brief Uses softmax cross-entropy error on the terminal layer only. Off by default.
+  void SetUseCrossEntropy(bool enabled) noexcept
+  {
+    graphCaptured = false; // a captured graph bakes in rates, optimizers and the batched path
+    GetTerminalLayer()->SetCrossEntropy(enabled);
   }
 
   /// @brief Returns the network's terminal (final) layer.
@@ -191,9 +219,13 @@ public:
   /// batchedRunCount, so a benchmark can isolate batching's effect on
   /// timing from "GPU is just fast." Pass GetBatchedRunCount()'s own
   /// earlier return value to restore the natural batched run.
-  void SetBatchedRunCountForBenchmark(size_t count) noexcept
+  void SetBatchedRunCountForBenchmark(size_t count)
   {
+    if (count != 0 && count != detectedBatchedRunCount)
+      throw std::invalid_argument("SetBatchedRunCountForBenchmark(): pass 0 or GetBatchedRunCount()'s "
+                                  "value from Compile().");
     batchedRunCount = count;
+    graphCaptured = false;
   }
 
   /// @brief Full train step: reset, clamp input+target, run all
@@ -284,6 +316,7 @@ private:
   // per-layer loop, when UseBatchedPath() says it's safe to for this call.
   size_t batchedRunStart = 0;
   size_t batchedRunCount = 0;
+  size_t detectedBatchedRunCount = 0; ///< What Compile() found, kept so the override can be checked.
   size_t batchedRunWidth = 0;
 
   float* flatZ = nullptr;

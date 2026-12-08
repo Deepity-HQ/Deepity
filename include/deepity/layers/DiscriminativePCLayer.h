@@ -138,6 +138,14 @@ public:
   void InvalidateMuCache() noexcept
   {
     muCacheValid = false;
+    muFresh = false;
+  }
+
+  /// @brief Declares that the last ComputeMuOnly() used the current z and weights, so the next
+  /// CalculateState() reuses that mu. Anything that changes z or the weights clears it.
+  void MarkMuFresh() noexcept
+  {
+    muFresh = true;
   }
 
   /// @brief Returns beliefs.
@@ -377,6 +385,7 @@ private:
   /// @brief True once cachedMu/cachedPreact hold a valid, up-to-date
   /// value.
   bool muCacheValid = false;
+  bool muFresh = false; ///< mu/preact were just computed from the current z and weights; the next CalculateState() skips recomputing them.
 
   /// @brief mu's pre-activation value (W@z+b, before Activation()
   /// overwrites mu in place with f(preact)).

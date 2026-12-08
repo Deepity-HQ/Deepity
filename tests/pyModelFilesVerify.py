@@ -98,7 +98,8 @@ with tempfile.TemporaryDirectory() as tmp:
     loaded = dp.load(path)
     check(loaded._learning_rate == 7e-4 and loaded._inference_rate == 0.2 and loaded._feedback_rate == 3e-4,
           "rates survive, including one changed after configure()")
-    check(loaded._flags == {"center_weights": True, "psi_decay": 1e-4}, "center_weights and psi_decay survive")
+    check(loaded._flags == {"center_weights": True, "psi_decay": 1e-4, "use_cross_entropy": False},
+          "center_weights, psi_decay and use_cross_entropy survive")
 
     print("--- weights-only files and overrides ---")
     bare = dp.DKPPCN(dp.Linear(12, 10), dp.ReLU(), dp.Linear(10, 4), batch_size=8).configure()
