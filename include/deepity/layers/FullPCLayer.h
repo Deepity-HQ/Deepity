@@ -59,6 +59,13 @@ protected:
 
   OptimizerType opt = OptimizerType::SGD;    ///< Optimizer for W/b.
   OptimizerType optPsi = OptimizerType::SGD; ///< Optimizer for Psi.
+  bool trimmed = false; ///< Set at Compile(): buffers only a disabled feature uses are not allocated.
+
+  // What BindMemory() and GetRequiredFloats() allocate. A standalone layer (trimmed == false) keeps everything.
+  bool NeedsMuCache() const noexcept { return !trimmed || layerBelow == nullptr; } // only the input layer is clamped
+  bool NeedsMomentum() const noexcept { return !trimmed || useMomentum; }
+  bool NeedsAdjoint() const noexcept { return !trimmed || useEPC; }
+  bool NeedsAdam(OptimizerType o) const noexcept { return !trimmed || o != OptimizerType::SGD; }
 
   /// @brief Custom deleter type for `backend`, needed since IComputeBackend
   /// is an abstract base, see the member below.
@@ -352,8 +359,10 @@ public:
   /// is EMA-smoothed (decay `beta`) before being applied to z, instead
   /// of applied directly each step. OFF by default. `v` is reset to
   /// zero at the start of every TrainStep()/Predict() call, same as z.
-  void SetMomentum(bool enabled, float beta = 0.9f) noexcept
+  void SetMomentum(bool enabled, float beta = 0.9f)
   {
+    if (enabled && trimmed && nextSize > 0 && v == nullptr)
+      throw std::logic_error("FullPCLayer::SetMomentum(): momentum was off at Compile(), so its buffer was never allocated. Enable it before Compile().");
     useMomentum = enabled;
     momentumBeta = beta;
   }
@@ -375,8 +384,10 @@ public:
   /// layers. OFF by default.
   /// @see Goemaere et al., "ePC: Fast and Deep Predictive Coding in
   /// Digital Simulation", https://arxiv.org/abs/2505.20137
-  void SetUseEPC(bool enabled) noexcept
+  void SetUseEPC(bool enabled)
   {
+    if (enabled && trimmed && nextSize > 0 && adjoint == nullptr)
+      throw std::logic_error("FullPCLayer::SetUseEPC(): ePC was off at Compile(), so its buffer was never allocated. Enable it before Compile().");
     useEPC = enabled;
   }
   /// @brief Returns whether ePC settling is enabled, see SetUseEPC().
@@ -385,15 +396,29 @@ public:
     return useEPC;
   }
 
-  /// @brief Sets the optimizer for W. Call before Compile().
-  void SetOptimizer(OptimizerType o) noexcept
+  /// @brief Sets the optimizer for W. Adam/AdamW need moment buffers that Compile() only allocates
+  /// for them, so switching to them afterwards throws; SGD is always safe.
+  /// @throws std::logic_error if Adam/AdamW is requested but SGD was compiled.
+  void SetOptimizer(OptimizerType o)
   {
+    if (o != OptimizerType::SGD && trimmed && nextSize > 0 && m_W == nullptr)
+      throw std::logic_error("FullPCLayer::SetOptimizer(): the optimizer was SGD at Compile(), so Adam's buffers were never allocated. Set it before Compile().");
     opt = o;
   }
-  /// @brief Sets the optimizer for Psi. Call before Compile().
-  void SetPsiOptimizer(OptimizerType o) noexcept
+  /// @brief Sets the optimizer for Psi, with the same Compile() rule as SetOptimizer().
+  /// @throws std::logic_error if Adam/AdamW is requested but SGD was compiled.
+  void SetPsiOptimizer(OptimizerType o)
   {
+    if (o != OptimizerType::SGD && trimmed && nextSize > 0 && m_Psi == nullptr)
+      throw std::logic_error("FullPCLayer::SetPsiOptimizer(): the Psi optimizer was SGD at Compile(), so Adam's buffers were never allocated. Set it before Compile().");
     optPsi = o;
+  }
+  /// @brief Makes the next BindMemory()/GetRequiredFloats() skip buffers whose feature is off (Adam
+  /// moments, momentum, ePC adjoint, mu caches on non-input layers). Called by the network's
+  /// Compile(); a standalone layer keeps every buffer.
+  void TrimToActiveFeatures() noexcept
+  {
+    trimmed = true;
   }
   /// @brief Sets the learning rate, propagating it to the optimizer state.
   void SetLearningRate(float learningRate) noexcept;

@@ -387,7 +387,10 @@ void FullPCNetwork::Compile()
   FlushDenormalsOnWorkers();
   size_t total_floats_needed = 0;
   for (auto& layer : layers)
+  {
+    layer->TrimToActiveFeatures();
     total_floats_needed += layer->GetRequiredFloats();
+  }
 
   if (device == DeviceType::DEVICE_CPU)
   {

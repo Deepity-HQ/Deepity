@@ -73,6 +73,11 @@ earlier history.
 
 ### Changed
 
+- FullPCN (FullPCNetwork and FullPCNetworkT) allocates only the buffers its configured features use (#97). Adam moments exist only for ADAM/ADAMW, the momentum buffer only with momentum, the ePC adjoint only with ePC, and the mu cache only on the input layer. A 784-1000-1000-10 net at batch 500 drops from 85 MB to 48 MB with SGD and to 70 MB with Adam. Training results are bit-identical.
+- Breaking, FullPCN only: `set_optimizer("ADAM"/"ADAMW")`, `set_psi_optimizer(...)`, `set_use_momentum(True)` and `set_use_epc(True)` raise `RuntimeError` after `configure()` if the feature was off at `configure()`, because its buffers were never allocated. Pass them to `configure()` instead. Turning a feature off, and switching to SGD, always work.
+- Checkpoints from an SGD FullPCN no longer contain Adam moment tensors. An Adam checkpoint still loads into an SGD net (the moments are ignored); an SGD checkpoint cannot resume an Adam net.
+- `FullPCNetworkT` no longer reserves arena space for Adam state it keeps in host vectors, which was dead weight.
+
 - `FullPCLayer` uses the fused `FusedActivationDerivativeMultiplyFromPreact` kernel in place of a derivative pass followed by a multiply pass (4 sites). Results are bit-identical for tanh, sigmoid, ReLU and GELU across plain, iPC, momentum and residual runs.
 
 - The first settling step no longer recomputes `mu` that `ProjectForward()` just computed. `ProjectForward()` marks each layer's `mu` as fresh and the first `CalculateState()` reuses it. This covers FullPCNetwork(T), ConvPCNetwork(T), SimpleConvPCNetwork(T) and DiscriminativePCNetwork (so SequentialPCN). Results are bit-identical on 460 recorded arrays. Weight updates, state updates, feedback updates, clamping and resets clear the mark. DirectKPPCNetwork is left alone because its feedback update changes `W` between the projection and the first step, so that `mu` is not redundant.

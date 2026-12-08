@@ -108,6 +108,12 @@ jobs:
           GOMP_SPINCOUNT: "0"
         run: python tests/pyThreadCountSeedVerify.py
 
+      - name: FullPCN buffers follow the configured features
+        env:
+          OMP_WAIT_POLICY: PASSIVE
+          GOMP_SPINCOUNT: "0"
+        run: python tests/pyTrimmedBuffersVerify.py
+
       - name: CLI and model cards
         env:
           OMP_WAIT_POLICY: PASSIVE

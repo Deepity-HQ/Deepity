@@ -128,13 +128,15 @@ public:
   }
 
   /// @brief Sets the weight optimizer (W) on every layer.
-  void SetOptimizer(OptimizerType o) noexcept
+  /// @throws std::logic_error if Adam/AdamW is requested after an SGD Compile().
+  void SetOptimizer(OptimizerType o)
   {
     for (auto& layer : layers)
       layer->SetOptimizer(o);
   }
   /// @brief Sets the feedback-weight optimizer (Psi) on every layer.
-  void SetPsiOptimizer(OptimizerType o) noexcept
+  /// @throws std::logic_error if Adam/AdamW is requested after an SGD Compile().
+  void SetPsiOptimizer(OptimizerType o)
   {
     for (auto& layer : layers)
       layer->SetPsiOptimizer(o);
@@ -229,8 +231,9 @@ public:
   }
 
   /// @brief Enables momentum (inertial) settling on every layer. Off
-  /// by default.
-  void SetUseMomentum(bool enabled, float beta = 0.9f) noexcept
+  /// by default. Must be on before Compile() to be turned on later.
+  /// @throws std::logic_error if enabled after a Compile() that had it off.
+  void SetUseMomentum(bool enabled, float beta = 0.9f)
   {
     for (auto& layer : layers)
       layer->SetMomentum(enabled, beta);
@@ -253,7 +256,8 @@ public:
   /// affects hidden layers. Off by default.
   /// @see Goemaere et al., "ePC: Fast and Deep Predictive Coding in
   /// Digital Simulation", https://arxiv.org/abs/2505.20137
-  void SetUseEPC(bool enabled) noexcept
+  /// @throws std::logic_error if enabled after a Compile() that had it off.
+  void SetUseEPC(bool enabled)
   {
     useEPC = enabled;
     for (size_t i = 1; i + 1 < layers.size(); ++i)

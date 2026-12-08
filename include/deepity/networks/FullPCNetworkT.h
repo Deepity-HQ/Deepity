@@ -234,12 +234,14 @@ public:
         layers[i]->CenterWeights();
   }
 
-  void SetOptimizer(OptimizerType o) noexcept
+  /// @throws std::logic_error if Adam/AdamW is requested after an SGD Compile().
+  void SetOptimizer(OptimizerType o)
   {
     for (auto& layer : layers)
       layer->SetOptimizer(o);
   }
-  void SetPsiOptimizer(OptimizerType o) noexcept
+  /// @throws std::logic_error if Adam/AdamW is requested after an SGD Compile().
+  void SetPsiOptimizer(OptimizerType o)
   {
     for (auto& layer : layers)
       layer->SetPsiOptimizer(o);
@@ -527,7 +529,10 @@ public:
     FlushDenormalsOnWorkers();
     size_t total_elements_needed = 0;
     for (auto& layer : layers)
+    {
+      layer->TrimToActiveFeatures();
       total_elements_needed += layer->GetRequiredElements();
+    }
 
     if (device == DeviceType::DEVICE_CPU)
     {
@@ -607,7 +612,8 @@ public:
     InvalidateCapturedGraphs();
   }
 
-  void SetUseMomentum(bool enabled, AccumT beta = AccumT(0.9)) noexcept
+  /// @throws std::logic_error if enabled after a Compile() that had it off.
+  void SetUseMomentum(bool enabled, AccumT beta = AccumT(0.9))
   {
     for (auto& layer : layers)
       layer->SetMomentum(enabled, beta);

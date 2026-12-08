@@ -49,6 +49,13 @@ protected:
 
   bool isClamped = false;    ///< Whether ClampState() is currently active.
   bool muCacheValid = false; ///< Whether `cachedMu` holds a valid, up-to-date value.
+  bool trimmed = false; ///< Set at Compile(): buffers only a disabled feature uses are not allocated.
+
+  // What BindMemory() and GetRequiredElements() allocate. A standalone layer (trimmed == false) keeps everything.
+  bool NeedsMuCache() const noexcept { return !trimmed || layerBelow == nullptr; } // only the input layer is clamped
+  bool NeedsMomentum() const noexcept { return !trimmed || useMomentum; }
+  bool NeedsAdjoint() const noexcept { return !trimmed || useEPC; }
+  bool NeedsAdam(OptimizerType o) const noexcept { return !trimmed || o != OptimizerType::SGD; }
   bool muFresh = false;      ///< mu/preact were just computed from the current z and weights; the next CalculateState() skips recomputing them.
 
   FullPCLayerT* layerAbove = nullptr; ///< The next layer up, or nullptr if this is terminal.
@@ -348,8 +355,11 @@ public:
     muFresh = true;
   }
 
-  void SetMomentum(bool enabled, AccumT beta = AccumT(0.9)) noexcept
+  /// @throws std::logic_error if enabled after a Compile() that had it off.
+  void SetMomentum(bool enabled, AccumT beta = AccumT(0.9))
   {
+    if (enabled && trimmed && nextSize > 0 && v == nullptr)
+      throw std::logic_error("FullPCLayerT::SetMomentum(): momentum was off at Compile(), so its buffer was never allocated. Enable it before Compile().");
     useMomentum = enabled;
     momentumBeta = beta;
   }
@@ -362,8 +372,11 @@ public:
     return momentumBeta;
   }
 
-  void SetUseEPC(bool enabled) noexcept
+  /// @throws std::logic_error if enabled after a Compile() that had it off.
+  void SetUseEPC(bool enabled)
   {
+    if (enabled && trimmed && nextSize > 0 && adjoint == nullptr)
+      throw std::logic_error("FullPCLayerT::SetUseEPC(): ePC was off at Compile(), so its buffer was never allocated. Enable it before Compile().");
     useEPC = enabled;
   }
   bool GetUseEPC() const noexcept
@@ -371,13 +384,25 @@ public:
     return useEPC;
   }
 
-  void SetOptimizer(OptimizerType o) noexcept
+  /// @throws std::logic_error if Adam/AdamW is requested but SGD was compiled (no moment buffers).
+  void SetOptimizer(OptimizerType o)
   {
+    if (o != OptimizerType::SGD && trimmed && nextSize > 0 && m_W.empty())
+      throw std::logic_error("FullPCLayerT::SetOptimizer(): the optimizer was SGD at Compile(), so Adam's buffers were never allocated. Set it before Compile().");
     opt = o;
   }
-  void SetPsiOptimizer(OptimizerType o) noexcept
+  /// @throws std::logic_error if Adam/AdamW is requested but SGD was compiled (no moment buffers).
+  void SetPsiOptimizer(OptimizerType o)
   {
+    if (o != OptimizerType::SGD && trimmed && nextSize > 0 && m_Psi.empty())
+      throw std::logic_error("FullPCLayerT::SetPsiOptimizer(): the Psi optimizer was SGD at Compile(), so Adam's buffers were never allocated. Set it before Compile().");
     optPsi = o;
+  }
+  /// @brief Makes the next BindMemory()/GetRequiredElements() skip buffers whose feature is off. Called by
+  /// the network's Compile(); a standalone layer keeps every buffer.
+  void TrimToActiveFeatures() noexcept
+  {
+    trimmed = true;
   }
   void SetLearningRate(AccumT learningRate) noexcept;
   void SetInferenceRate(AccumT inferenceRate) noexcept

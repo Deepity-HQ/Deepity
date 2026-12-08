@@ -68,12 +68,33 @@ void FullPCLayerT<T, AccumT>::BindMemory(ArenaT& arena)
   size_t out_state_size = batchSize * nextSize;
   size_t direct_size = size * terminalSize;
 
+  // A rebind (Compile() after the constructor's bind) may skip buffers the first bind made; their old
+  // pointers into the released local arena must not survive.
+  cachedMu = cachedPreact = v = adjoint = nullptr;
+
   z = arena.Allocate(own_state_size);
   e = arena.Allocate(own_state_size);
   rowEnergies.assign(batchSize, AccumT(0));
 
   backend->Zero(z, own_state_size);
   backend->Zero(e, own_state_size);
+
+  // grad_W/grad_b are SGD's scratch too; the moments and Psi's state exist only for Adam/AdamW.
+  auto bindState = [](size_t n, bool adam, bool needGrad, std::vector<AccumT>& grad, std::vector<AccumT>& m,
+                      std::vector<AccumT>& vv)
+  {
+    if (adam)
+      BindAdamStateT(n, grad, m, vv);
+    else
+    {
+      std::vector<AccumT>().swap(m);
+      std::vector<AccumT>().swap(vv);
+      if (needGrad)
+        grad.assign(n, AccumT(0));
+      else
+        std::vector<AccumT>().swap(grad);
+    }
+  };
 
   if (nextSize > 0)
   {
@@ -82,31 +103,41 @@ void FullPCLayerT<T, AccumT>::BindMemory(ArenaT& arena)
     W = arena.Allocate(w_size);
     b = arena.Allocate(nextSize);
     mu = arena.Allocate(out_state_size);
-    cachedMu = arena.Allocate(out_state_size);
     preact = arena.Allocate(out_state_size);
-    cachedPreact = arena.Allocate(out_state_size);
     derivScratch.assign(out_state_size, AccumT(0));
     feedbackError.assign(out_state_size, AccumT(0));
     proj.assign(out_state_size, AccumT(0));
     Psi = arena.Allocate(direct_size);
     feedbackScratch.assign(own_state_size, AccumT(0));
-    v = arena.Allocate(own_state_size);
-    backend->Zero(v, own_state_size);
-    adjoint = arena.Allocate(own_state_size);
-    backend->Zero(adjoint, own_state_size);
 
     backend->Zero(b, nextSize);
     backend->Zero(mu, out_state_size);
-    backend->Zero(cachedMu, out_state_size);
     backend->Zero(preact, out_state_size);
-    backend->Zero(cachedPreact, out_state_size);
     backend->Zero(Psi, direct_size);
 
-    BindAdamStateT(w_size, grad_W, m_W, v_W);
-    BindAdamStateT(nextSize, grad_b, m_b, v_b);
+    if (NeedsMuCache())
+    {
+      cachedMu = arena.Allocate(out_state_size);
+      cachedPreact = arena.Allocate(out_state_size);
+      backend->Zero(cachedMu, out_state_size);
+      backend->Zero(cachedPreact, out_state_size);
+    }
+    if (NeedsMomentum())
+    {
+      v = arena.Allocate(own_state_size);
+      backend->Zero(v, own_state_size);
+    }
+    if (NeedsAdjoint())
+    {
+      adjoint = arena.Allocate(own_state_size);
+      backend->Zero(adjoint, own_state_size);
+    }
+
+    bindState(w_size, NeedsAdam(opt), true, grad_W, m_W, v_W);
+    bindState(nextSize, NeedsAdam(opt), true, grad_b, m_b, v_b);
     BindLearningRateStateT(t_device, lr_device, lr);
 
-    BindAdamStateT(direct_size, grad_Psi, m_Psi, v_Psi);
+    bindState(direct_size, NeedsAdam(optPsi), false, grad_Psi, m_Psi, v_Psi);
     BindLearningRateStateT(tPsi_device, fl_device, fl * a); // as SetFeedbackRate() does
   }
 
@@ -128,8 +159,8 @@ void FullPCLayerT<T, AccumT>::BindMemory(ArenaT& arena)
       backend->Zero(muDown, own_state_size);
       backend->Zero(preactDown, own_state_size);
       backend->Zero(eDown, own_state_size);
-      BindAdamStateT(wd_size, grad_Wd, m_Wd, v_Wd);
-      BindAdamStateT(size, grad_bd, m_bd, v_bd);
+      bindState(wd_size, NeedsAdam(opt), true, grad_Wd, m_Wd, v_Wd);
+      bindState(size, NeedsAdam(opt), true, grad_bd, m_bd, v_bd);
     }
   }
 
@@ -158,18 +189,18 @@ size_t FullPCLayerT<T, AccumT>::GetRequiredElements() const noexcept
 
     total += pad16(w_size);
     total += pad16(nextSize);
-    total += pad16(out_state_size) * 2; // mu, cachedMu
-    total += pad16(out_state_size) * 2; // preact, cachedPreact
-    total += pad16(own_state_size) * 2; // v, adjoint
+    total += pad16(out_state_size); // mu
+    total += pad16(out_state_size); // preact
     total += pad16(direct_size);
 
-    total += pad16(w_size) * 3;
-    total += pad16(nextSize) * 3;
-    total += pad16(1) * 2;
+    if (NeedsMuCache())
+      total += pad16(out_state_size) * 2; // cachedMu, cachedPreact
+    if (NeedsMomentum())
+      total += pad16(own_state_size);
+    if (NeedsAdjoint())
+      total += pad16(own_state_size);
 
-    total += pad16(direct_size) * 3;
-    total += pad16(1) * 2;
-
+    // Adam's moment vectors and the learning-rate scalars live outside the arena.
     if (useBidirectional)
       total += pad16((size_t)size * nextSize) + pad16(size) + pad16(own_state_size) * 3;
   }
@@ -241,11 +272,21 @@ std::map<std::string, TensorDescriptorT<AccumT>> FullPCLayerT<T, AccumT>::GetOpt
     return {};
   auto ptr = [](const std::vector<AccumT>& v) { return const_cast<AccumT*>(v.data()); };
   const std::vector<size_t> wShape{nextSize, size}, bShape{nextSize}, psiShape{size, terminalSize};
-  std::map<std::string, TensorDescriptorT<AccumT>> dict{
-      {"weight.m", {ptr(m_W), wShape}},   {"weight.v", {ptr(v_W), wShape}},
-      {"bias.m", {ptr(m_b), bShape}},     {"bias.v", {ptr(v_b), bShape}},
-      {"psi.m", {ptr(m_Psi), psiShape}},  {"psi.v", {ptr(v_Psi), psiShape}}};
-  if (useBidirectional)
+  std::map<std::string, TensorDescriptorT<AccumT>> dict;
+  // Moments exist only for an Adam/AdamW optimizer chosen before Compile().
+  if (!m_W.empty())
+  {
+    dict["weight.m"] = {ptr(m_W), wShape};
+    dict["weight.v"] = {ptr(v_W), wShape};
+    dict["bias.m"] = {ptr(m_b), bShape};
+    dict["bias.v"] = {ptr(v_b), bShape};
+  }
+  if (!m_Psi.empty())
+  {
+    dict["psi.m"] = {ptr(m_Psi), psiShape};
+    dict["psi.v"] = {ptr(v_Psi), psiShape};
+  }
+  if (useBidirectional && !m_Wd.empty())
   {
     const std::vector<size_t> wdShape{size, nextSize}, bdShape{size};
     dict["down_weight.m"] = {ptr(m_Wd), wdShape};
@@ -378,7 +419,7 @@ void FullPCLayerT<T, AccumT>::ComputeMuOnly() noexcept
   if (useResidual)
     backend->AxpyInto(mu, z, Nout, AccumT(1));
 
-  if (isClamped)
+  if (isClamped && cachedMu)
   {
     backend->Copy(cachedMu, mu, Nout);
     backend->Copy(cachedPreact, preact, Nout);

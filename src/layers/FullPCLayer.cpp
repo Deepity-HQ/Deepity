@@ -70,6 +70,11 @@ template <typename ArenaT> void FullPCLayer::BindMemory(ArenaT& arena)
   size_t out_state_size = batchSize * nextSize;
   size_t direct_size = size * terminalSize;
 
+  // A rebind (Compile() after the constructor's bind) may skip buffers the first bind made; their old
+  // pointers into the released local arena must not survive.
+  cachedMu = cachedPreact = v = adjoint = nullptr;
+  grad_W = m_W = v_W = grad_b = m_b = v_b = grad_Psi = m_Psi = v_Psi = nullptr;
+
   z = arena.AllocateFloats(own_state_size);
   e = arena.AllocateFloats(own_state_size);
   rowEnergies = arena.AllocateFloats(batchSize);
@@ -85,25 +90,17 @@ template <typename ArenaT> void FullPCLayer::BindMemory(ArenaT& arena)
     W = arena.AllocateFloats(w_size);
     b = arena.AllocateFloats(nextSize);
     mu = arena.AllocateFloats(out_state_size);
-    cachedMu = arena.AllocateFloats(out_state_size);
     preact = arena.AllocateFloats(out_state_size);
-    cachedPreact = arena.AllocateFloats(out_state_size);
     derivScratch = arena.AllocateFloats(out_state_size);
     feedbackError = arena.AllocateFloats(out_state_size);
     proj = arena.AllocateFloats(out_state_size);
     Psi = arena.AllocateFloats(direct_size);
     feedbackScratch = arena.AllocateFloats(own_state_size);
-    v = arena.AllocateFloats(own_state_size);
-    ArenaZero<ArenaT>(backend.get(), v, own_state_size);
-    adjoint = arena.AllocateFloats(own_state_size);
-    ArenaZero<ArenaT>(backend.get(), adjoint, own_state_size);
     biasGradScratch = arena.AllocateFloats(nextSize);
 
     ArenaZero<ArenaT>(backend.get(), b, nextSize);
     ArenaZero<ArenaT>(backend.get(), mu, out_state_size);
-    ArenaZero<ArenaT>(backend.get(), cachedMu, out_state_size);
     ArenaZero<ArenaT>(backend.get(), preact, out_state_size);
-    ArenaZero<ArenaT>(backend.get(), cachedPreact, out_state_size);
     ArenaZero<ArenaT>(backend.get(), derivScratch, out_state_size);
     ArenaZero<ArenaT>(backend.get(), feedbackError, out_state_size);
     ArenaZero<ArenaT>(backend.get(), proj, out_state_size);
@@ -111,12 +108,34 @@ template <typename ArenaT> void FullPCLayer::BindMemory(ArenaT& arena)
     ArenaZero<ArenaT>(backend.get(), feedbackScratch, own_state_size);
     ArenaZero<ArenaT>(backend.get(), biasGradScratch, nextSize);
 
-    // Always allocated, see GetRequiredFloats().
-    BindAdamState(arena, backend.get(), w_size, grad_W, m_W, v_W);
-    BindAdamState(arena, backend.get(), nextSize, grad_b, m_b, v_b);
+    if (NeedsMuCache())
+    {
+      cachedMu = arena.AllocateFloats(out_state_size);
+      cachedPreact = arena.AllocateFloats(out_state_size);
+      ArenaZero<ArenaT>(backend.get(), cachedMu, out_state_size);
+      ArenaZero<ArenaT>(backend.get(), cachedPreact, out_state_size);
+    }
+    if (NeedsMomentum())
+    {
+      v = arena.AllocateFloats(own_state_size);
+      ArenaZero<ArenaT>(backend.get(), v, own_state_size);
+    }
+    if (NeedsAdjoint())
+    {
+      adjoint = arena.AllocateFloats(own_state_size);
+      ArenaZero<ArenaT>(backend.get(), adjoint, own_state_size);
+    }
+
+    // The counters and learning-rate mirrors are tiny and always bound.
+    if (NeedsAdam(opt))
+    {
+      BindAdamState(arena, backend.get(), w_size, grad_W, m_W, v_W);
+      BindAdamState(arena, backend.get(), nextSize, grad_b, m_b, v_b);
+    }
     BindLearningRateState(arena, backend.get(), t_device, lr_device, lr);
 
-    BindAdamState(arena, backend.get(), direct_size, grad_Psi, m_Psi, v_Psi);
+    if (NeedsAdam(optPsi))
+      BindAdamState(arena, backend.get(), direct_size, grad_Psi, m_Psi, v_Psi);
     BindLearningRateState(arena, backend.get(), tPsi_device, fl_device, fl * a); // as the setters do
   }
 
@@ -141,21 +160,28 @@ size_t FullPCLayer::GetRequiredFloats() const noexcept
 
     total += pad16(w_size);
     total += pad16(nextSize);
-    total += pad16(out_state_size) * 3; // mu, cachedMu, proj
-    total += pad16(out_state_size) * 4; // preact, cachedPreact, derivScratch, feedbackError
+    total += pad16(out_state_size) * 2; // mu, proj
+    total += pad16(out_state_size) * 3; // preact, derivScratch, feedbackError
     total += pad16(own_state_size);     // feedbackScratch
-    total += pad16(own_state_size) * 2; // v, adjoint
     total += pad16(direct_size);
     total += pad16(nextSize);
 
-    // Always allocated, regardless of optimizer, so switching to Adam/AdamW after Compile() stays
-    // safe.
-    total += pad16(w_size) * 3;
-    total += pad16(nextSize) * 3;
-    total += pad16(1) * 2;
+    if (NeedsMuCache())
+      total += pad16(out_state_size) * 2; // cachedMu, cachedPreact
+    if (NeedsMomentum())
+      total += pad16(own_state_size);
+    if (NeedsAdjoint())
+      total += pad16(own_state_size);
 
-    total += pad16(direct_size) * 3;
-    total += pad16(1) * 2;
+    if (NeedsAdam(opt))
+    {
+      total += pad16(w_size) * 3;
+      total += pad16(nextSize) * 3;
+    }
+    total += pad16(1) * 2; // t_device, lr_device
+    if (NeedsAdam(optPsi))
+      total += pad16(direct_size) * 3;
+    total += pad16(1) * 2; // tPsi_device, fl_device
   }
 
   return total;
@@ -195,12 +221,21 @@ std::map<std::string, Deep::TensorDescriptor> Deep::FullPCLayer::GetOptimizerSta
   if (nextSize == 0)
     return {};
   const std::vector<size_t> wShape{nextSize, size}, bShape{nextSize}, psiShape{size, terminalSize};
-  return {{"weight.m", {m_W, wShape}},
-          {"weight.v", {v_W, wShape}},
-          {"bias.m", {m_b, bShape}},
-          {"bias.v", {v_b, bShape}},
-          {"psi.m", {m_Psi, psiShape}},
-          {"psi.v", {v_Psi, psiShape}}};
+  // Moments exist only for an Adam/AdamW optimizer chosen before Compile().
+  std::map<std::string, Deep::TensorDescriptor> dict;
+  if (m_W)
+  {
+    dict["weight.m"] = {m_W, wShape};
+    dict["weight.v"] = {v_W, wShape};
+    dict["bias.m"] = {m_b, bShape};
+    dict["bias.v"] = {v_b, bShape};
+  }
+  if (m_Psi)
+  {
+    dict["psi.m"] = {m_Psi, psiShape};
+    dict["psi.v"] = {v_Psi, psiShape};
+  }
+  return dict;
 }
 
 std::map<std::string, int*> Deep::FullPCLayer::GetOptimizerCounters() const
@@ -289,7 +324,7 @@ void FullPCLayer::ComputeMuOnly() noexcept
   if (useResidual)
     backend->AxpyInto(mu, z, Nout, 1.0f);
 
-  if (isClamped)
+  if (isClamped && cachedMu)
   {
     backend->Copy(cachedMu, mu, Nout);
     backend->Copy(cachedPreact, preact, Nout);

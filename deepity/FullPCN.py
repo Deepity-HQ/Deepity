@@ -91,7 +91,10 @@ class FullPCN:
     use_mu_pc_scaling, use_residual_connections and use_bpc are
     compile()-time decisions: set them via configure(), not afterwards.
     The other four extras are read fresh every settling step and can be
-    flipped at any point via their own set_use_*() method.
+    flipped at any point via their own set_use_*() method, except that
+    use_momentum and use_epc can only be switched ON if they were on at
+    configure(), as can the ADAM/ADAMW optimizers: their buffers are only
+    allocated for features that are on, and a late enable raises RuntimeError.
 
     dtype selects which templated C++ backend (FullPCNetworkT<T>) this
     instance wraps: "float32" (the default, every existing caller's
@@ -429,13 +432,15 @@ class FullPCN:
         self._flags["use_ipc"] = enabled
 
     def set_use_epc(self, enabled: bool) -> None:
-        """Enable/disable ePC settling. Safe to call at any time."""
+        """Enable/disable ePC settling. Switching it ON needs it to have been on at configure(): the buffers are
+        only allocated then, so a late enable raises RuntimeError. Switching it off is always fine."""
         self._require_configured()
         self._impl.set_use_epc(enabled)
         self._flags["use_epc"] = enabled
 
     def set_use_momentum(self, enabled: bool, beta: float = 0.9) -> None:
-        """Enable/disable momentum settling. Safe to call at any time."""
+        """Enable/disable momentum settling. Switching it ON needs it to have been on at configure(): the buffers
+        are only allocated then, so a late enable raises RuntimeError. Switching it off is always fine."""
         self._require_configured()
         self._impl.set_use_momentum(enabled, beta)
         self._flags.update(use_momentum=enabled, momentum_beta=beta)
@@ -455,12 +460,13 @@ class FullPCN:
         self._flags["center_weights"] = enabled
 
     def set_optimizer(self, optimizer: str) -> None:
-        """Set the optimizer used for the forward weights W."""
+        """Set the optimizer used for the forward weights W. ADAM/ADAMW need the optimizer to have been ADAM/ADAMW at
+        configure() (their moment buffers are only allocated then), otherwise this raises RuntimeError. SGD is always fine."""
         self._impl.set_optimizer(optimizer)
         self._optimizer = optimizer
 
     def set_psi_optimizer(self, optimizer: str) -> None:
-        """Set the optimizer used for the feedback weights Psi."""
+        """Set the optimizer used for the feedback weights Psi. Same rule as set_optimizer()."""
         self._impl.set_psi_optimizer(optimizer)
         self._psi_optimizer = optimizer
 
