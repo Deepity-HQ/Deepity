@@ -250,10 +250,9 @@ jobs:
 
   build-and-test-arm:
     name: build-and-test (arm64, gcc)
-    # Checks that the code builds and passes on ARM. Allowed to fail for now: the x86-only parts are
-    # not all ported yet (#98), and a red run here lists what is left. Drop continue-on-error once green.
+    # Checks that the code builds and passes on ARM (#98). SVE targets are off until Blake3.cpp stops
+    # keeping arrays of vectors.
     runs-on: ubuntu-24.04-arm
-    continue-on-error: true
     env:
       CC: gcc
       CXX: g++
