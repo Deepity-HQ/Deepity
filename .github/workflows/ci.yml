@@ -126,6 +126,12 @@ jobs:
           GOMP_SPINCOUNT: "0"
         run: python tests/pyFitArgsVerify.py
 
+      - name: Re-running configure()
+        env:
+          OMP_WAIT_POLICY: PASSIVE
+          GOMP_SPINCOUNT: "0"
+        run: python tests/pyReconfigureVerify.py
+
       - name: CLI and model cards
         env:
           OMP_WAIT_POLICY: PASSIVE

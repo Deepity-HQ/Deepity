@@ -202,8 +202,16 @@ class SimplePCN(ModelFileMixin, dy.SimplePCNetwork):
             Use softmax cross-entropy error on the output layer instead of squared error. See
             set_use_cross_entropy().
         """
-        if self._configured or len(self.layers):  # a failed first attempt leaves its layers behind
-            raise RuntimeError("configure() was already called, or failed part-way: its structure is fixed once built. Build a new network, or use the set_* methods.")
+        if not self._configured and len(self.layers):  # a failed first attempt leaves its layers behind
+            raise RuntimeError("configure() failed part-way earlier. Build a new network.")
+        if self._configured:  # reconfigure: keep the layers and weights, apply the new settings
+            self.set_learning_rate(learning_rate)
+            self.set_inference_rate(inference_rate)
+            self.set_optimizer(optimizer)
+            self.set_lambda(lmbda)
+            self.set_center_weights(center_weights)
+            self.set_use_cross_entropy(use_cross_entropy)
+            return self
 
         self._learning_rate = learning_rate
         self._inference_rate = inference_rate
@@ -235,6 +243,15 @@ class SimplePCN(ModelFileMixin, dy.SimplePCNetwork):
                 "The network must be configured before use. "
                 "Call net.configure(...) first."
             )
+
+    def set_lambda(self, lmbda: float) -> None:
+        """Set the weight-decay parameter on every layer."""
+        self._require_configured()
+
+        for layer in self.layers:
+            layer.set_lambda(lmbda)
+
+        self._lambda = lmbda
 
     def set_use_cross_entropy(self, enabled: bool) -> None:
         """Use softmax cross-entropy error on the output layer: the error is target - softmax(output)

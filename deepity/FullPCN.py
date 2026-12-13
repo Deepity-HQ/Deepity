@@ -330,8 +330,29 @@ class FullPCN:
         center_weights:
             Re-center each layer's W rows after every weight update.
         """
-        if self._configured or len(self.layers):  # a failed first attempt leaves its layers behind
-            raise RuntimeError("configure() was already called, or failed part-way: its structure is fixed once built. Build a new network, or use the set_* methods.")
+        if not self._configured and len(self.layers):  # a failed first attempt leaves its layers behind
+            raise RuntimeError("configure() failed part-way earlier. Build a new network.")
+        if self._configured:  # reconfigure: keep the layers and weights, apply the new settings
+            baked = {"use_mu_pc_scaling": use_mu_pc_scaling, "use_residual_connections": use_residual_connections,
+                     "use_bpc": use_bpc, "bpc_alpha_gen": bpc_alpha_gen, "bpc_alpha_disc": bpc_alpha_disc,
+                     "bpc_input_activation": bpc_input_activation}
+            changed = [k for k, v in baked.items() if self._flags.get(k) != v and (use_bpc or self._flags.get("use_bpc") or not k.startswith(("bpc_",)))]
+            if changed:
+                raise ValueError(f"configure() cannot change {', '.join(changed)} on a built network: it is baked in at compile time. Build a new network.")
+            self.set_learning_rate(learning_rate)
+            self.set_feedback_rate(feedback_rate)
+            self.set_inference_rate(inference_rate)
+            for layer in self.layers:
+                layer.set_lambda(lmbda)
+            self._lambda = lmbda
+            self.set_optimizer(optimizer)
+            self.set_psi_optimizer(psi_optimizer)
+            self.set_use_ipc(use_ipc)
+            self.set_use_epc(use_epc)
+            self.set_use_momentum(use_momentum, momentum_beta)
+            self.set_use_cross_entropy(use_cross_entropy)
+            self.set_center_weights(center_weights)
+            return self
         if use_bpc:
             if self.device != "cpu" or self.dtype not in ("float32", "float64"):
                 raise ValueError("use_bpc supports device='cpu' with dtype 'float32' or 'float64' only.")

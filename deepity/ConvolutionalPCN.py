@@ -136,8 +136,16 @@ class ConvolutionalPCN(ModelFileMixin, dy.ConvPCNetwork):
         @param center_weights Re-center each layer's W rows after every weight update.
         @param use_cross_entropy Use softmax cross-entropy error on the output layer. See set_use_cross_entropy().
         """
-        if self._learning_rate is not None:
-            raise RuntimeError("configure() was already called, or failed part-way: its structure is fixed once built. Build a new network, or use the set_* methods.")
+        if self._learning_rate is not None:  # reconfigure: keep the layers and weights, apply the new settings
+            if not len(self.layers):
+                raise RuntimeError("configure() failed part-way earlier. Build a new network.")
+            self.set_learning_rate(learning_rate)
+            self.set_inference_rate(inference_rate)
+            self.set_precision_rate(precision_rate)
+            self.set_lambda(lmbda)
+            self.set_center_weights(center_weights)
+            self.set_use_cross_entropy(use_cross_entropy)
+            return self
         self._learning_rate = learning_rate
         self._inference_rate = inference_rate
         self._precision_rate = precision_rate

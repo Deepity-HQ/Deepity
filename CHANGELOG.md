@@ -14,6 +14,8 @@ earlier history.
 
 ### Added
 
+- `configure()` can be called again on a built network, on every wrapper class (#103). Like `DKPPCN` already did, it keeps the layers and weights and applies the new settings (rates, lambda, optimizer, `center_weights`, `use_cross_entropy`; on `FullPCN` also iPC, ePC and momentum). It no longer raises "was already called". `FullPCN` raises a `ValueError` naming any setting that is baked in at compile time and would change (muPC scaling, residual connections, bPC). Call `randomize_weights(seed)` to reinitialize. No C++ change was needed, since only the settings were ever re-applied. `tests/pyReconfigureVerify.py` covers it.
+
 - (Changed) The headers no longer include `<immintrin.h>` on non-x86 targets (#98). One guard, `utils/X86Intrinsics.h`, replaces seven direct includes, and the unused `hsum256_ps` and `hsum128_ps` helpers in `Optimize.h` are gone. Every intrinsic block was already behind an x86 feature macro with a scalar fallback, so x86 builds are unchanged. CI now builds and tests on arm64 (gcc, OpenBLAS, NEON; SVE targets are disabled until `Blake3.cpp` stops keeping arrays of Highway vectors, and oneDNN is off).
 
 - `fit()` takes `seed` and `verbose` on every wrapper class (#103). Shuffling now uses its own generator, so `fit` no longer reads or advances the global numpy RNG, and `seed` makes a run repeatable. `verbose=False` silences the header and progress bars. `tests/pyFitArgsVerify.py` covers it.
