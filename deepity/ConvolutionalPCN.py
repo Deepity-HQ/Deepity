@@ -7,7 +7,7 @@ from ._backend import dy
 from ._serialization import ModelFileMixin
 from ._interop import InputArray, to_numpy
 from .layer import Activation, Convolution, Layer
-from .utils import _fit_with_progress, _with_conv_sink
+from .utils import _fit_with_progress, _resolve_steps, _with_conv_sink
 
 
 class ConvolutionalPCN(ModelFileMixin, dy.ConvPCNetwork):
@@ -304,10 +304,13 @@ class ConvolutionalPCN(ModelFileMixin, dy.ConvPCNetwork):
         X: InputArray,
         Y: InputArray,
         epochs: int,
-        steps: int,
+        inference_steps: int = 1,
         initial_lr: Optional[float] = None,
         decay_rate: float = 1.0,
         shuffle: bool = True,
+        seed: Optional[int] = None,
+        verbose: bool = True,
+        steps: Optional[int] = None,
     ) -> "ConvolutionalPCN":
         """Train for multiple epochs over (X, Y), batching by
         `self.batch_size` and printing a progress bar."""
@@ -318,15 +321,18 @@ class ConvolutionalPCN(ModelFileMixin, dy.ConvPCNetwork):
                 raise RuntimeError("Learning rate has not been configured.")
             initial_lr = self._learning_rate
 
+        inference_steps = _resolve_steps(inference_steps, steps)
         _fit_with_progress(
             self,
             to_numpy(X, np.float32),
             to_numpy(Y, np.float32),
             epochs,
-            steps,
+            inference_steps,
             initial_lr,
             decay_rate,
             shuffle,
+            seed,
+            verbose,
         )
 
         return self

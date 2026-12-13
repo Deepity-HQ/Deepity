@@ -1,6 +1,9 @@
 """Internal helpers shared across the PCN wrapper classes; not part of
 the public API."""
 
+import warnings
+from typing import Optional
+
 import numpy as np
 import numpy.typing as npt
 
@@ -45,6 +48,14 @@ def _with_conv_sink(architecture, input_shape, name: str):
     return (*architecture, Convolution(0, 1, 1))
 
 
+def _resolve_steps(inference_steps: int, steps: Optional[int]) -> int:
+    """Maps the old `steps=` keyword of fit() onto `inference_steps`."""
+    if steps is None:
+        return inference_steps
+    warnings.warn("fit(steps=...) is deprecated, use inference_steps=...", DeprecationWarning, stacklevel=3)
+    return steps
+
+
 def _fit_with_progress(
     net,
     X: npt.NDArray[np.float32],
@@ -54,14 +65,18 @@ def _fit_with_progress(
     initial_lr: float,
     decay_rate: float = 1.0,
     shuffle: bool = True,
+    seed: Optional[int] = None,
+    verbose: bool = True,
 ) -> None:
     """
     Shared training-loop implementation used by PCN classes.
 
-    Delegates individual batches to the network's train_step() method.
+    Delegates individual batches to the network's train_step() method. Shuffling uses its own
+    generator (seeded by `seed`), so the global numpy RNG is neither read nor advanced.
     """
 
-    console = Console()
+    console = Console(quiet=not verbose)
+    rng = np.random.default_rng(seed)
 
     n = len(X)
     bsz = net.batch_size
@@ -126,7 +141,7 @@ def _fit_with_progress(
                 if epoch == 0 or decay_rate != 1.0:  # a changed rate makes a GPU network re-record its graph
                     net.set_learning_rate(current_lr)
 
-                indices = np.random.permutation(n) if shuffle else np.arange(n)
+                indices = rng.permutation(n) if shuffle else np.arange(n)
 
                 epoch_energy = 0.0
 

@@ -14,6 +14,8 @@ earlier history.
 
 ### Added
 
+- `fit()` takes `seed` and `verbose` on every wrapper class (#103). Shuffling now uses its own generator, so `fit` no longer reads or advances the global numpy RNG, and `seed` makes a run repeatable. `verbose=False` silences the header and progress bars. `tests/pyFitArgsVerify.py` covers it.
+
 - Softmax cross-entropy output error (#91) on every network family: `configure(use_cross_entropy=True)` and `set_use_cross_entropy()` on `SimplePCN`, `SequentialPCN`, `GaussSeidelPCN`, `SimpleConvolutionalPCN`, `ConvolutionalPCN` and the matching C++ networks (float and templated); `DKPPCN` and `FullPCN` already had it. The output error becomes `softmax(output) - target`, so the weight update is the exact cross-entropy gradient. On the precision-weighted classes (`ConvolutionalPCN`) the output layer's precision is held at 1 while it is on. `predict` still returns logits. The energy is a log-loss, not comparable with the squared-error one. Switching it now also invalidates captured CUDA graphs on every network (it did not on `FullPCN`, `DKPPCN` and the new ones). `tests/pyCrossEntropyVerify.py` checks the one-step gradient, learning and save/load for each family.
 
 - CMake option `DEEPITY_BUILD_BENCHMARKS` (default ON). OFF skips fetching Google Benchmark and building `ActivationBenchmark`, `GflopsBenchmark` and `ReadmeBenchmark`. The Windows CI job turns it off.
@@ -74,6 +76,8 @@ earlier history.
 - GPU networks can write and load weights and checkpoints: layers expose `DeviceStateBackend()` and `ModelIO` stages device tensors and Adam step counters through the backend (`CopyCounterToHost`/`CopyCounterFromHost` are new). Untested on a GPU so far. Simple networks on a GPU no longer return an empty state dict.
 
 ### Changed
+
+- `fit()` uses one signature everywhere (#103): the step count is `inference_steps` (default 1), as on `FullPCN` and `DKPPCN`. Positional calls are unchanged. The old `steps=` keyword on `SimplePCN`, `SequentialPCN`, `GaussSeidelPCN`, `SimpleConvolutionalPCN` and `ConvolutionalPCN` still works and raises a `DeprecationWarning`. Without `steps` it now defaults to 1 instead of being required.
 
 - FullPCN (FullPCNetwork and FullPCNetworkT) allocates only the buffers its configured features use (#97). Adam moments exist only for ADAM/ADAMW, the momentum buffer only with momentum, the ePC adjoint only with ePC, and the mu cache only on the input layer. A 784-1000-1000-10 net at batch 500 drops from 85 MB to 48 MB with SGD and to 70 MB with Adam. Training results are bit-identical.
 - Breaking, FullPCN only: `set_optimizer("ADAM"/"ADAMW")`, `set_psi_optimizer(...)`, `set_use_momentum(True)` and `set_use_epc(True)` raise `RuntimeError` after `configure()` if the feature was off at `configure()`, because its buffers were never allocated. Pass them to `configure()` instead. Turning a feature off, and switching to SGD, always work.

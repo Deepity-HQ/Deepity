@@ -19,7 +19,7 @@ from ._backend import dy
 from ._serialization import ModelFileMixin
 from ._interop import InputArray, to_numpy
 from .layer import Layer, Linear, Activation
-from .utils import _fit_with_progress
+from .utils import _fit_with_progress, _resolve_steps
 
 
 class SimplePCN(ModelFileMixin, dy.SimplePCNetwork):
@@ -315,10 +315,13 @@ class SimplePCN(ModelFileMixin, dy.SimplePCNetwork):
         X: InputArray,
         Y: InputArray,
         epochs: int,
-        steps: int,
+        inference_steps: int = 1,
         initial_lr: Optional[float] = None,
         decay_rate: float = 1.0,
         shuffle: bool = True,
+        seed: Optional[int] = None,
+        verbose: bool = True,
+        steps: Optional[int] = None,
     ) -> "SimplePCN":
         """
         Run multi-epoch training with a live Rich progress display.
@@ -331,15 +334,18 @@ class SimplePCN(ModelFileMixin, dy.SimplePCNetwork):
         if initial_lr is None:
             initial_lr = self._learning_rate
 
+        inference_steps = _resolve_steps(inference_steps, steps)
         _fit_with_progress(
             self,
             to_numpy(X, np.float32),
             to_numpy(Y, np.float32),
             epochs,
-            steps,
+            inference_steps,
             initial_lr,
             decay_rate,
             shuffle,
+            seed,
+            verbose,
         )
 
         return self

@@ -10,7 +10,7 @@ from ._interop import InputArray, to_numpy
 from ._serialization import as_path
 from ._serialization import build_metadata, for_inference_metadata, read_training_state, shard_bytes, training_metadata
 from .layer import Activation, Layer, Linear
-from .utils import _fit_with_progress
+from .utils import _fit_with_progress, _resolve_steps
 
 
 class DKPPCN(dy.DirectKPPCNetwork):
@@ -403,6 +403,9 @@ class DKPPCN(dy.DirectKPPCNetwork):
         initial_lr: Optional[float] = None,
         decay_rate: float = 1.0,
         shuffle: bool = True,
+        seed: Optional[int] = None,
+        verbose: bool = True,
+        steps: Optional[int] = None,
     ) -> "DKPPCN":
         """
         Train the network for multiple epochs.
@@ -416,6 +419,7 @@ class DKPPCN(dy.DirectKPPCNetwork):
         if initial_lr is None:
             initial_lr = self._learning_rate
 
+        inference_steps = _resolve_steps(inference_steps, steps)
         _fit_with_progress(
             self,
             to_numpy(X, np.float32),
@@ -425,6 +429,8 @@ class DKPPCN(dy.DirectKPPCNetwork):
             initial_lr, # type: ignore
             decay_rate,
             shuffle,
+            seed,
+            verbose,
         )
 
         return self
