@@ -188,18 +188,23 @@ float FullPCNetwork::TrainStepSettle(int inferenceSteps)
     }
   };
 
+  auto trainPass = [&]()
+  {
+    ProjectForward();
+    CalculateTerminalError();
+    for (int t = 0; t < inferenceSteps; t++)
+      settleStep();
+    DirectFeedbackUpdate();
+    if (!useIPC)
+      UpdateWeights();
+  };
+
   if (device == DeviceType::DEVICE_GPU)
   {
     if (!graphCaptured || capturedInferenceSteps != inferenceSteps)
     {
       backend->BeginGraphCapture();
-      ProjectForward();
-      CalculateTerminalError();
-      for (int t = 0; t < inferenceSteps; t++)
-        settleStep();
-      DirectFeedbackUpdate();
-      if (!useIPC)
-        UpdateWeights();
+      trainPass();
       bool captureOk = backend->EndGraphCapture();
 
       if (captureOk)
@@ -227,24 +232,12 @@ float FullPCNetwork::TrainStepSettle(int inferenceSteps)
     }
     else
     {
-      ProjectForward();
-      CalculateTerminalError();
-      for (int t = 0; t < inferenceSteps; t++)
-        settleStep();
-      DirectFeedbackUpdate();
-      if (!useIPC)
-        UpdateWeights();
+      trainPass();
     }
   }
   else
   {
-    ProjectForward();
-    CalculateTerminalError();
-    for (int t = 0; t < inferenceSteps; t++)
-      settleStep();
-    DirectFeedbackUpdate();
-    if (!useIPC)
-      UpdateWeights();
+    trainPass();
   }
 
   float finalEnergy = 0.0f;

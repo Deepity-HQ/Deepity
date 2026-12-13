@@ -14,6 +14,8 @@ earlier history.
 
 ### Added
 
+- (Changed) The headers no longer include `<immintrin.h>` on non-x86 targets (#98). One guard, `utils/X86Intrinsics.h`, replaces seven direct includes, and the unused `hsum256_ps` and `hsum128_ps` helpers in `Optimize.h` are gone. Every intrinsic block was already behind an x86 feature macro with a scalar fallback, so x86 builds are unchanged. An ARM build still needs its own arch flags and has not been tried.
+
 - `fit()` takes `seed` and `verbose` on every wrapper class (#103). Shuffling now uses its own generator, so `fit` no longer reads or advances the global numpy RNG, and `seed` makes a run repeatable. `verbose=False` silences the header and progress bars. `tests/pyFitArgsVerify.py` covers it.
 
 - Softmax cross-entropy output error (#91) on every network family: `configure(use_cross_entropy=True)` and `set_use_cross_entropy()` on `SimplePCN`, `SequentialPCN`, `GaussSeidelPCN`, `SimpleConvolutionalPCN`, `ConvolutionalPCN` and the matching C++ networks (float and templated); `DKPPCN` and `FullPCN` already had it. The output error becomes `softmax(output) - target`, so the weight update is the exact cross-entropy gradient. On the precision-weighted classes (`ConvolutionalPCN`) the output layer's precision is held at 1 while it is on. `predict` still returns logits. The energy is a log-loss, not comparable with the squared-error one. Switching it now also invalidates captured CUDA graphs on every network (it did not on `FullPCN`, `DKPPCN` and the new ones). `tests/pyCrossEntropyVerify.py` checks the one-step gradient, learning and save/load for each family.

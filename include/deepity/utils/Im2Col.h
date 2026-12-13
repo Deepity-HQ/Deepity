@@ -2,7 +2,7 @@
 
 #include <cstddef>
 #include <cstring>
-#include <immintrin.h>
+#include <deepity/utils/X86Intrinsics.h>
 
 /**
  * @file Im2Col.h

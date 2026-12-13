@@ -248,6 +248,56 @@ jobs:
             build/Release/CMakeFiles/CMakeOutput.log
           if-no-files-found: ignore
 
+  build-and-test-arm:
+    name: build-and-test (arm64, gcc)
+    # Checks that the code builds and passes on ARM. Allowed to fail for now: the x86-only parts are
+    # not all ported yet (#98), and a red run here lists what is left. Drop continue-on-error once green.
+    runs-on: ubuntu-24.04-arm
+    continue-on-error: true
+    env:
+      CC: gcc
+      CXX: g++
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v10.3.2
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build libopenblas-dev ccache python3-dev
+
+      - name: Install Python build dependencies
+        run: uv pip install --system nanobind rich numpy
+
+      - name: Build and run C++ tests (Release)
+        # oneDNN is x86-only, and the default arch flags are x86 ones.
+        run: python build.py Release OpenBLAS --no-cuda -DDEEPITY_USE_ONEDNN=OFF -DDEEPITY_BUILD_BENCHMARKS=OFF "-DDEEPITY_ARCH_FLAGS=-march=armv8-a"
+
+      - name: Python tests
+        env:
+          OMP_WAIT_POLICY: PASSIVE
+          GOMP_SPINCOUNT: "0"
+        run: |
+          python tests/pyModelFilesVerify.py
+          python tests/pyCrossEntropyVerify.py
+          python tests/pyFitArgsVerify.py
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log-arm64
+          path: build/build.log
+          if-no-files-found: warn
+
   typecheck:
     name: typecheck (pyright)
     runs-on: ubuntu-latest

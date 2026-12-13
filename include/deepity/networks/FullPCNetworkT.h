@@ -306,18 +306,23 @@ public:
       }
     };
 
+    auto trainPass = [&]()
+    {
+      ProjectForward();
+      CalculateTerminalError();
+      for (int t = 0; t < inferenceSteps; t++)
+        settleStep();
+      DirectFeedbackUpdate();
+      if (!useIPC)
+        UpdateWeights();
+    };
+
     if (device == DeviceType::DEVICE_GPU)
     {
       if (!graphCaptured || capturedInferenceSteps != inferenceSteps)
       {
         backend->BeginGraphCapture();
-        ProjectForward();
-        CalculateTerminalError();
-        for (int t = 0; t < inferenceSteps; t++)
-          settleStep();
-        DirectFeedbackUpdate();
-        if (!useIPC)
-          UpdateWeights();
+        trainPass();
         bool captureOk = backend->EndGraphCapture();
 
         if (captureOk)
@@ -343,24 +348,12 @@ public:
       }
       else
       {
-        ProjectForward();
-        CalculateTerminalError();
-        for (int t = 0; t < inferenceSteps; t++)
-          settleStep();
-        DirectFeedbackUpdate();
-        if (!useIPC)
-          UpdateWeights();
+        trainPass();
       }
     }
     else
     {
-      ProjectForward();
-      CalculateTerminalError();
-      for (int t = 0; t < inferenceSteps; t++)
-        settleStep();
-      DirectFeedbackUpdate();
-      if (!useIPC)
-        UpdateWeights();
+      trainPass();
     }
 
     AccumT finalEnergy(0);
