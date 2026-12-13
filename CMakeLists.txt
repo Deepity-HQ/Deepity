@@ -516,7 +516,13 @@ target_include_directories(DeepityHighwayKernels PRIVATE ${CMAKE_CURRENT_SOURCE_
 # target (no native half-precision ops used anywhere), so the
 # fallback to plain AVX3/AVX2 is identical code, just without the
 # AVX3_SPR-specific dispatch entry.
-target_compile_definitions(DeepityHighwayKernels PRIVATE HWY_DISABLED_TARGETS=HWY_AVX3_SPR)
+set(DEEPITY_HWY_DISABLED HWY_AVX3_SPR)
+# Blake3.cpp keeps arrays of Highway vectors, which SVE's sizeless vector types cannot be. Arm builds use
+# NEON until that code is restructured.
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$")
+    string(APPEND DEEPITY_HWY_DISABLED "|HWY_SVE|HWY_SVE2|HWY_SVE_256|HWY_SVE2_128")
+endif()
+target_compile_definitions(DeepityHighwayKernels PRIVATE "HWY_DISABLED_TARGETS=${DEEPITY_HWY_DISABLED}")
 target_link_libraries(DeepityHighwayKernels PUBLIC hwy)
 
 if(DEEPITY_USE_ONEDNN)
