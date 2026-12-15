@@ -441,7 +441,7 @@ template <typename T, typename AccumT> void ConvPCLayerT<T, AccumT>::UnclampStat
 }
 
 template <typename T, typename AccumT>
-void ConvPCLayerT<T, AccumT>::ResyncLogPrecision() noexcept
+void ConvPCLayerT<T, AccumT>::ResyncLogPrecision()
 {
   size_t ownSize = (size_t)inChannels * inHeight * inWidth;
   std::vector<T> hostP(ownSize);

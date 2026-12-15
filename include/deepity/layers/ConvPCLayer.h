@@ -302,7 +302,7 @@ public:
 
   /// @brief Rebuilds log_p from p. Call after a checkpoint load that
   /// only restores p.
-  void ResyncLogPrecision() noexcept;
+  void ResyncLogPrecision();
 
   /// @brief Fast-path forward projection that skips state initialization
   void ComputeMuOnly() noexcept;

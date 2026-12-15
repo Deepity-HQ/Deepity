@@ -1,7 +1,11 @@
 #pragma once
 
-#include <iostream>
+#include <atomic>
 #include <deepity/utils/ActivationType.h>
+#include <iostream>
+#include <mutex>
+#include <stdexcept>
+#include <string>
 
 /**
  * @file CUDACommon.cuh
@@ -10,19 +14,59 @@
  * from host-only (.cpp) code.
  */
 
-/// @brief Logs the most recent CUDA error (if any) to stderr, tagged with
-/// the call site. Used right after every raw `<<<...>>>` kernel launch,
+namespace Deep::cudaerr
+{
+/// @brief First CUDA error seen since the last throw (process-wide, since free helper
+/// functions and several backends share one CUDA context). Later errors are dropped.
+inline std::atomic<bool> hasError{false};
+inline std::mutex errorMutex;
+inline std::string firstError;
+
+inline cudaError_t Record(cudaError_t err, const char* what, const char* file, int line)
+{
+  if (err == cudaSuccess)
+    return err;
+  std::lock_guard<std::mutex> lock(errorMutex);
+  if (hasError.load())
+    return err;
+  firstError = std::string(what) + " failed at " + file + ":" + std::to_string(line) + ": " +
+               cudaGetErrorString(err);
+  hasError.store(true);
+  return err;
+}
+
+/// @brief Forgets a recorded error, used when a failed graph capture is abandoned.
+inline void Clear()
+{
+  std::lock_guard<std::mutex> lock(errorMutex);
+  hasError.store(false);
+  firstError.clear();
+}
+
+/// @brief Throws the recorded error (once) as std::runtime_error. Called at the points
+/// where results are observed: Synchronize() and the host copies.
+inline void ThrowIfSet()
+{
+  if (!hasError.load())
+    return;
+  std::string msg;
+  {
+    std::lock_guard<std::mutex> lock(errorMutex);
+    msg = "CUDA error: " + firstError;
+    hasError.store(false);
+    firstError.clear();
+  }
+  throw std::runtime_error(msg);
+}
+} // namespace Deep::cudaerr
+
+/// @brief Records the result of a CUDA runtime call; the error is thrown at the next
+/// Synchronize() or host copy. Evaluates to the cudaError_t.
+#define CUDA_RECORD(call) ::Deep::cudaerr::Record((call), #call, __FILE__, __LINE__)
+
+/// @brief Records the most recent CUDA error (if any) after a raw `<<<...>>>` launch.
 /// cuBLAS/CUTLASS calls check their own returned status instead.
-#define CHECK_CUDA_LAUNCH()                                                                        \
-  do                                                                                               \
-  {                                                                                                \
-    cudaError_t err = cudaGetLastError();                                                          \
-    if (err != cudaSuccess)                                                                        \
-    {                                                                                              \
-      std::cerr << "CUDA error at " << __FILE__ << ":" << __LINE__ << " -> "                       \
-                << cudaGetErrorString(err) << std::endl;                                           \
-    }                                                                                              \
-  } while (0)
+#define CHECK_CUDA_LAUNCH() CUDA_RECORD(cudaGetLastError())
 
 namespace Deep
 {
@@ -104,7 +148,8 @@ __device__ __forceinline__ float ActivationDerivativeDevice(ActivationType dType
 /// (including NONE) falls back to 1.0.
 /// @param activated The already-activated value (or, for dGELU only,
 /// see the warning above).
-__device__ __forceinline__ float ActivationDerivativeFromActivatedDevice(ActivationType dType, float activated)
+__device__ __forceinline__ float ActivationDerivativeFromActivatedDevice(ActivationType dType,
+                                                                         float activated)
 {
   switch (dType)
   {

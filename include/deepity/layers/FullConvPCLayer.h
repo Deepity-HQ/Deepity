@@ -425,7 +425,7 @@ public:
   /// mu elements exactly 0} for this layer's current state. Call right
   /// after TrainStep() for diagnostics on the state that drove the last
   /// weight update.
-  std::vector<float> GetDiagnosticStats() const noexcept;
+  std::vector<float> GetDiagnosticStats() const;
 
   /// @copydoc Deep::Layer::GetStateDict
   /// @return {} if outChannels == 0 (this layer owns no W/b/Psi).

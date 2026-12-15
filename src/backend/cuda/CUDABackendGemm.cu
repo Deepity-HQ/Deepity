@@ -22,6 +22,8 @@
  */
 #include <deepity/backend/CUDABackend.h>
 
+#include "CUDACommon.cuh"
+
 #ifdef DEEPITY_USE_CUDA
 #include <cstring>
 #include <iostream>
@@ -558,12 +560,12 @@ void CUDABackend::MatMulBatched(bool transA, bool transB, int M, int N, int K, f
   std::memcpy(batchedGemmHostA, A_array, batchCount * sizeof(const float*));
   std::memcpy(batchedGemmHostB, B_array, batchCount * sizeof(const float*));
   std::memcpy(batchedGemmHostC, C_array, batchCount * sizeof(float*));
-  cudaMemcpyAsync(batchedGemmDeviceA, batchedGemmHostA, batchCount * sizeof(const float*),
-                 cudaMemcpyHostToDevice, stream);
-  cudaMemcpyAsync(batchedGemmDeviceB, batchedGemmHostB, batchCount * sizeof(const float*),
-                 cudaMemcpyHostToDevice, stream);
-  cudaMemcpyAsync(batchedGemmDeviceC, batchedGemmHostC, batchCount * sizeof(float*),
-                 cudaMemcpyHostToDevice, stream);
+  CUDA_RECORD(cudaMemcpyAsync(batchedGemmDeviceA, batchedGemmHostA,
+                              batchCount * sizeof(const float*), cudaMemcpyHostToDevice, stream));
+  CUDA_RECORD(cudaMemcpyAsync(batchedGemmDeviceB, batchedGemmHostB,
+                              batchCount * sizeof(const float*), cudaMemcpyHostToDevice, stream));
+  CUDA_RECORD(cudaMemcpyAsync(batchedGemmDeviceC, batchedGemmHostC,
+                              batchCount * sizeof(float*), cudaMemcpyHostToDevice, stream));
 
   // Try CUTLASS's Grouped GEMM first -- genuinely fuses the whole batch
   // into one GPU-side kernel launch, unlike cublasSgemmBatched() below

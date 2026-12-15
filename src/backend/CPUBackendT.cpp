@@ -82,7 +82,7 @@ void CPUBackendT<T, AccumT>::CopyFromHost(T* deviceDst, const T* hostSrc,
 
 template <typename T, typename AccumT>
 void CPUBackendT<T, AccumT>::CopyToHost(T* hostDst, const T* deviceSrc,
-                                        size_t numElements) noexcept
+                                        size_t numElements)
 {
   memcpy(hostDst, deviceSrc, numElements * sizeof(T));
 }

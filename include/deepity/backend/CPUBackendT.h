@@ -48,7 +48,7 @@ public:
   {
     (void)slot;
   }
-  void Synchronize() noexcept override {}
+  void Synchronize() override {}
   void PrepareForBatchSize(size_t) noexcept override {}
   bool PrewarmBatchedGemmScratch(size_t) noexcept override { return true; }
   bool PrewarmGroupedGemmScratch(bool, bool, int, int, int, int64_t, int64_t, int64_t,
@@ -63,7 +63,7 @@ public:
   void Zero(T* ptr, size_t numElements) noexcept override;
   void Copy(T* dst, const T* src, size_t numElements) noexcept override;
   void CopyFromHost(T* deviceDst, const T* hostSrc, size_t numElements) noexcept override;
-  void CopyToHost(T* hostDst, const T* deviceSrc, size_t numElements) noexcept override;
+  void CopyToHost(T* hostDst, const T* deviceSrc, size_t numElements) override;
   void RandomizeNormal(T* buf, size_t n, AccumT mean, AccumT stddev, uint32_t seed) noexcept override;
   void RandomizeUniform(T* buf, size_t n, AccumT min, AccumT max, uint32_t seed) noexcept override;
 

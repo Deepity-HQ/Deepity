@@ -130,7 +130,7 @@ public:
   /// for Save()/inspection. A no-op memcpy if this Tensor is
   /// already DEVICE_CPU.
   /// @param hostDst Must point to at least Size() floats.
-  void CopyToHost(float* hostDst) const noexcept
+  void CopyToHost(float* hostDst) const
   {
     backend->CopyToHost(hostDst, data, size);
   }

@@ -128,7 +128,7 @@ public:
   void Flush() noexcept override {}
 
   /// @brief Recomputes log of precision if it falls behind.
-  void ResyncLogPrecision() noexcept;
+  void ResyncLogPrecision();
 
   /// @brief Clamps the layer to the input data.
   /// @param inputData Input

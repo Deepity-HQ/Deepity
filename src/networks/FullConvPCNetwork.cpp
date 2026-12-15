@@ -335,7 +335,7 @@ float FullConvPCNetwork::TrainStep(const std::vector<float>& x, const std::vecto
   return lastEnergy;
 }
 
-std::vector<float> FullConvPCNetwork::GetAllLayerDiagnostics() const noexcept
+std::vector<float> FullConvPCNetwork::GetAllLayerDiagnostics() const
 {
   std::vector<float> result;
   result.reserve(layers.size() * 4);

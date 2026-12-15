@@ -122,6 +122,8 @@ earlier history.
 
 ### Fixed
 
+- CUDA errors are no longer swallowed (#102). The backend records the first CUDA error from any kernel launch, copy, memset, graph launch or sync, and `Synchronize()`, `CopyToHost()`, `CopyCounterToHost()` and `CopyCounterFromHost()` now throw it as `std::runtime_error` (a `RuntimeError` in Python), so an out-of-memory or illegal address no longer gives silently wrong results. A failed CUDA-graph capture clears any error recorded inside it, since the existing fallback to eager launches handles that case. Those four functions, `Tensor::CopyToHost` and `ResyncLogPrecision()` lost `noexcept`. Not yet run on a GPU. Errors in `noexcept` functions (`Sum()`, the fused ops) are recorded and surface at the next sync or copy.
+
 - `SimplePCNetwork::TrainStepWithProjection` on a GPU skipped `ProjectForward()` when CUDA graph capture failed and it fell back to plain execution, so that call trained from zero beliefs while the captured and CPU paths projected. Found while merging the three copies of the settle sequence into one (#95). The same merge now covers `FullPCNetwork(T)` and the Simple, Conv, SimpleConv, Discriminative, GaussSeidel, DKP and FullConv networks; behavior is otherwise unchanged.
 
 - Random weight initialization no longer depends on the OpenMP thread count. The CPU backend drew one random stream per thread, so the same `seed` gave different weights on a 4-core laptop and a 48-core node. The buffer is now filled in fixed 4096-element chunks, each seeded from the seed and its chunk index. `tests/pyThreadCountSeedVerify.py` checks 1, 2, 3 and 7 threads. A given seed now produces different numbers than in earlier versions, so seeded results from before this change can't be reproduced.

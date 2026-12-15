@@ -28,7 +28,7 @@ public:
   /// @copydoc Deep::IComputeBackend::ReplayGraph
   void ReplayGraph(size_t slot = 0) noexcept override;
   /// @copydoc Deep::IComputeBackend::Synchronize
-  void Synchronize() noexcept override;
+  void Synchronize() override;
 
   /// @copydoc Deep::IComputeBackend::Allocate
   float* Allocate(size_t numFloats) override;
@@ -43,11 +43,11 @@ public:
   /// @copydoc Deep::IComputeBackend::CopyFromHost
   void CopyFromHost(float* deviceDst, const float* hostSrc, size_t numFloats) noexcept override;
   /// @copydoc Deep::IComputeBackend::CopyToHost
-  void CopyToHost(float* hostDst, const float* deviceSrc, size_t numFloats) noexcept override;
+  void CopyToHost(float* hostDst, const float* deviceSrc, size_t numFloats) override;
   /// @copydoc Deep::IComputeBackend::CopyCounterToHost
-  void CopyCounterToHost(int* hostDst, const int* counter) noexcept override;
+  void CopyCounterToHost(int* hostDst, const int* counter) override;
   /// @copydoc Deep::IComputeBackend::CopyCounterFromHost
-  void CopyCounterFromHost(int* counter, const int* hostSrc) noexcept override;
+  void CopyCounterFromHost(int* counter, const int* hostSrc) override;
   /// @copydoc Deep::IComputeBackend::RandomizeNormal
   void RandomizeNormal(float* buf, size_t n, float mean, float stddev,
                        uint32_t seed) noexcept override;

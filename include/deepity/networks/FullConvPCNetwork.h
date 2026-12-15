@@ -154,7 +154,7 @@ public:
   /// row-major [layer][stat] (4 stats/layer: error mean, error RMS,
   /// weight norm, dead-mu fraction). Call right after TrainStep() to see
   /// what the state that just drove a real weight update looked like.
-  std::vector<float> GetAllLayerDiagnostics() const noexcept;
+  std::vector<float> GetAllLayerDiagnostics() const;
 
   void Compile();
 

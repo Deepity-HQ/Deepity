@@ -319,7 +319,7 @@ void DiscriminativePCLayer::UnclampState() noexcept
   isClamped = false;
 }
 
-void DiscriminativePCLayer::ResyncLogPrecision() noexcept
+void DiscriminativePCLayer::ResyncLogPrecision()
 {
   // Cold path (checkpoint load only), host round-trip, same
   // reasoning as ConvPCLayer::ResyncLogPrecision().

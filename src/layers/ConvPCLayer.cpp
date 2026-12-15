@@ -684,7 +684,7 @@ void ConvPCLayer::UnclampState() noexcept
   isClamped = false;
 }
 
-void ConvPCLayer::ResyncLogPrecision() noexcept
+void ConvPCLayer::ResyncLogPrecision()
 {
   // Cold path (checkpoint load only), a host round-trip keeps
   // this correct regardless of backend/device rather than adding a

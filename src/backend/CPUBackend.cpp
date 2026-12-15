@@ -119,7 +119,7 @@ void CPUBackend::CopyFromHost(float* deviceDst, const float* hostSrc, size_t num
   memcpy(deviceDst, hostSrc, numFloats * sizeof(float));
 }
 
-void CPUBackend::CopyToHost(float* hostDst, const float* deviceSrc, size_t numFloats) noexcept
+void CPUBackend::CopyToHost(float* hostDst, const float* deviceSrc, size_t numFloats)
 {
   memcpy(hostDst, deviceSrc, numFloats * sizeof(float));
 }

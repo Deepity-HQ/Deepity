@@ -104,7 +104,15 @@ nb::ndarray<nb::numpy, const T> CopyFromBackend(LayerT& self, const T* data,
     count *= d;
 
   T* hostBuf = new T[count];
-  self.GetBackend()->CopyToHost(hostBuf, data, count);
+  try
+  {
+    self.GetBackend()->CopyToHost(hostBuf, data, count);
+  }
+  catch (...)
+  {
+    delete[] hostBuf;
+    throw;
+  }
 
   nb::capsule owner(hostBuf, [](void* p) noexcept { delete[] static_cast<T*>(p); });
   return nb::ndarray<nb::numpy, const T>(hostBuf, shape, owner);
