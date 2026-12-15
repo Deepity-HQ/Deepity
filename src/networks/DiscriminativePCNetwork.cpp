@@ -135,19 +135,24 @@ float DiscriminativePCNetwork::TrainStepWithProjection(const std::vector<float>&
   // comment for why.
   GetTerminalLayer()->ClampState(y);
 
+  auto trainPass = [&]()
+  {
+    ProjectForward();
+    for (int t = 0; t < inferenceSteps; ++t)
+    {
+      CalculateState(false);
+      UpdateState();
+    }
+    UpdatePrecision();
+    UpdateWeights();
+  };
+
   if (device == DeviceType::DEVICE_GPU)
   {
     if (!graphCapturedWithProjection || capturedInferenceStepsWithProjection != inferenceSteps)
     {
       backend->BeginGraphCapture();
-      ProjectForward();
-      for (int t = 0; t < inferenceSteps; ++t)
-      {
-        CalculateState(false);
-        UpdateState();
-      }
-      UpdatePrecision();
-      UpdateWeights();
+      trainPass();
       bool captureOk = backend->EndGraphCapture();
 
       if (captureOk)
@@ -178,26 +183,12 @@ float DiscriminativePCNetwork::TrainStepWithProjection(const std::vector<float>&
     }
     else
     {
-      ProjectForward();
-      for (int t = 0; t < inferenceSteps; ++t)
-      {
-        CalculateState(false);
-        UpdateState();
-      }
-      UpdatePrecision();
-      UpdateWeights();
+      trainPass();
     }
   }
   else
   {
-    ProjectForward();
-    for (int t = 0; t < inferenceSteps; ++t)
-    {
-      CalculateState(false);
-      UpdateState();
-    }
-    UpdatePrecision();
-    UpdateWeights();
+    trainPass();
   }
 
   float finalEnergy = CalculateState();

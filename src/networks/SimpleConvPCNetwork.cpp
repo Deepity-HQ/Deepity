@@ -130,21 +130,26 @@ float SimpleConvPCNetwork::TrainStep(const std::vector<float>& x, const std::vec
   Clamp(x);
   GetTerminalLayer()->ClampState(y);
 
+  auto trainPass = [&]()
+  {
+    for (int t = 0; t < inferenceSteps; ++t)
+    {
+      // needEnergy=false: the precision-free ComputeErrorAndEnergy
+      // still does a synchronous GPU readback, illegal while this
+      // stream is being captured. Real energy read happens in the
+      // fresh, uncaptured call at the end of this function.
+      CalculateState(false);
+      UpdateState();
+    }
+    UpdateWeights();
+  };
+
   if (device == DeviceType::DEVICE_GPU)
   {
     if (!graphCaptured || capturedInferenceSteps != inferenceSteps)
     {
       backend->BeginGraphCapture();
-      for (int t = 0; t < inferenceSteps; ++t)
-      {
-        // needEnergy=false: the precision-free ComputeErrorAndEnergy
-        // still does a synchronous GPU readback, illegal while this
-        // stream is being captured. Real energy read happens in the
-        // fresh, uncaptured call at the end of this function.
-        CalculateState(false);
-        UpdateState();
-      }
-      UpdateWeights();
+      trainPass();
       bool captureOk = backend->EndGraphCapture();
 
       if (captureOk)
@@ -175,22 +180,12 @@ float SimpleConvPCNetwork::TrainStep(const std::vector<float>& x, const std::vec
     }
     else
     {
-      for (int t = 0; t < inferenceSteps; ++t)
-      {
-        CalculateState(false);
-        UpdateState();
-      }
-      UpdateWeights();
+      trainPass();
     }
   }
   else
   {
-    for (int t = 0; t < inferenceSteps; ++t)
-    {
-      CalculateState(false);
-      UpdateState();
-    }
-    UpdateWeights();
+    trainPass();
   }
 
   float finalEnergy = CalculateState();
@@ -295,18 +290,23 @@ float SimpleConvPCNetwork::TrainStepWithProjection(const std::vector<float>& x,
   // comment for why.
   GetTerminalLayer()->ClampState(y);
 
+  auto trainPass = [&]()
+  {
+    ProjectForward();
+    for (int t = 0; t < inferenceSteps; ++t)
+    {
+      CalculateState(false);
+      UpdateState();
+    }
+    UpdateWeights();
+  };
+
   if (device == DeviceType::DEVICE_GPU)
   {
     if (!graphCapturedWithProjection || capturedInferenceStepsWithProjection != inferenceSteps)
     {
       backend->BeginGraphCapture();
-      ProjectForward();
-      for (int t = 0; t < inferenceSteps; ++t)
-      {
-        CalculateState(false);
-        UpdateState();
-      }
-      UpdateWeights();
+      trainPass();
       bool captureOk = backend->EndGraphCapture();
 
       if (captureOk)
@@ -334,24 +334,12 @@ float SimpleConvPCNetwork::TrainStepWithProjection(const std::vector<float>& x,
     }
     else
     {
-      ProjectForward();
-      for (int t = 0; t < inferenceSteps; ++t)
-      {
-        CalculateState(false);
-        UpdateState();
-      }
-      UpdateWeights();
+      trainPass();
     }
   }
   else
   {
-    ProjectForward();
-    for (int t = 0; t < inferenceSteps; ++t)
-    {
-      CalculateState(false);
-      UpdateState();
-    }
-    UpdateWeights();
+    trainPass();
   }
 
   float finalEnergy = CalculateState();

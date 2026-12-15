@@ -246,6 +246,19 @@ float FullConvPCNetwork::TrainStep(const std::vector<float>& x, const std::vecto
       l->EnsureMuHoldsDerivative();
   };
 
+  auto trainPass = [&]()
+  {
+    projectAndClampTerminal();
+    DirectFeedbackUpdate();
+    for (int t = 0; t < inferenceSteps; t++)
+      settleStep();
+    if (!useIPC)
+    {
+      resyncErrorForClassicSettling();
+      UpdateWeights();
+    }
+  };
+
   if (device == DeviceType::DEVICE_GPU)
   {
     // ir has no device-resident buffer (unlike lr/fl, see irDirty's own
@@ -267,15 +280,7 @@ float FullConvPCNetwork::TrainStep(const std::vector<float>& x, const std::vecto
     if (!graphCaptured || capturedInferenceSteps != inferenceSteps || irChanged || flZeroChanged)
     {
       backend->BeginGraphCapture();
-      projectAndClampTerminal();
-      DirectFeedbackUpdate();
-      for (int t = 0; t < inferenceSteps; t++)
-        settleStep();
-      if (!useIPC)
-      {
-        resyncErrorForClassicSettling();
-        UpdateWeights();
-      }
+      trainPass();
       bool captureOk = backend->EndGraphCapture();
 
       if (captureOk)
@@ -308,28 +313,12 @@ float FullConvPCNetwork::TrainStep(const std::vector<float>& x, const std::vecto
     }
     else
     {
-      projectAndClampTerminal();
-      DirectFeedbackUpdate();
-      for (int t = 0; t < inferenceSteps; t++)
-        settleStep();
-      if (!useIPC)
-      {
-        resyncErrorForClassicSettling();
-        UpdateWeights();
-      }
+      trainPass();
     }
   }
   else
   {
-    projectAndClampTerminal();
-    DirectFeedbackUpdate();
-    for (int t = 0; t < inferenceSteps; t++)
-      settleStep();
-    if (!useIPC)
-    {
-      resyncErrorForClassicSettling();
-      UpdateWeights();
-    }
+    trainPass();
   }
 
   // This loop only reports energy -- by this point UpdateWeights() has

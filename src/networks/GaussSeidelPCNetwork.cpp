@@ -186,22 +186,27 @@ float GaussSeidelPCNetwork::TrainStepWithProjection(const std::vector<float>& x,
   // terminal's z is what gets skipped.
   GetTerminalLayer()->ClampState(y);
 
+  auto trainPass = [&]()
+  {
+    ProjectForward();
+    // Only the terminal layer's error is computed immediately
+    // (e3 = z3 - mu3, target vs. projected prediction); hidden
+    // layers stay at zero. needEnergy=false: this return value
+    // is discarded either way, and the call must not
+    // synchronously read back from the GPU while this stream
+    // is being captured.
+    GetTerminalLayer()->ComputeError(false);
+    for (int t = 0; t < inferenceSteps; ++t)
+      Step(false);
+    UpdateWeights();
+  };
+
   if (device == DeviceType::DEVICE_GPU)
   {
     if (!graphCapturedWithProjection || capturedInferenceStepsWithProjection != inferenceSteps)
     {
       backend->BeginGraphCapture();
-      ProjectForward();
-      // Only the terminal layer's error is computed immediately
-      // (e3 = z3 - mu3, target vs. projected prediction); hidden
-      // layers stay at zero. needEnergy=false: this return value
-      // is discarded either way, and the call must not
-      // synchronously read back from the GPU while this stream
-      // is being captured.
-      GetTerminalLayer()->ComputeError(false);
-      for (int t = 0; t < inferenceSteps; ++t)
-        Step(false);
-      UpdateWeights();
+      trainPass();
       bool captureOk = backend->EndGraphCapture();
 
       if (captureOk)
@@ -222,20 +227,12 @@ float GaussSeidelPCNetwork::TrainStepWithProjection(const std::vector<float>& x,
     }
     else
     {
-      ProjectForward();
-      GetTerminalLayer()->ComputeError(false);
-      for (int t = 0; t < inferenceSteps; ++t)
-        Step(false);
-      UpdateWeights();
+      trainPass();
     }
   }
   else
   {
-    ProjectForward();
-    GetTerminalLayer()->ComputeError(false);
-    for (int t = 0; t < inferenceSteps; ++t)
-      Step(false);
-    UpdateWeights();
+    trainPass();
   }
 
   float finalEnergy = 0.0f;

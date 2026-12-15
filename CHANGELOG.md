@@ -122,6 +122,8 @@ earlier history.
 
 ### Fixed
 
+- `SimplePCNetwork::TrainStepWithProjection` on a GPU skipped `ProjectForward()` when CUDA graph capture failed and it fell back to plain execution, so that call trained from zero beliefs while the captured and CPU paths projected. Found while merging the three copies of the settle sequence into one (#95). The same merge now covers `FullPCNetwork(T)` and the Simple, Conv, SimpleConv, Discriminative, GaussSeidel, DKP and FullConv networks; behavior is otherwise unchanged.
+
 - Random weight initialization no longer depends on the OpenMP thread count. The CPU backend drew one random stream per thread, so the same `seed` gave different weights on a 4-core laptop and a 48-core node. The buffer is now filled in fixed 4096-element chunks, each seeded from the seed and its chunk index. `tests/pyThreadCountSeedVerify.py` checks 1, 2, 3 and 7 threads. A given seed now produces different numbers than in earlier versions, so seeded results from before this change can't be reproduced.
 
 - `GaussSeidelPCN` had no terminal layer, so its last Linear's output width never existed: `predict` returned the previous layer's prediction (a hidden-width array) and `train_step` clamped `Y` into a buffer of the wrong width. It now adds the terminal layer like every other dense network, so `predict` returns the last Linear's output. `export_onnx` no longer drops the last layer for it, and `train_step`, `predict` and `train_step_with_projection` reject a wrongly sized `X` or `Y`. Results from earlier `GaussSeidelPCN` runs are not comparable.

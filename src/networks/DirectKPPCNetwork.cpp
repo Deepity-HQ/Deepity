@@ -523,17 +523,22 @@ float DirectKPPCNetwork::TrainStep(const std::vector<float>& x, const std::vecto
   // captured region below.
   GetTerminalLayer()->ClampState(y);
 
+  auto trainPass = [&]()
+  {
+    ProjectForward(); // now inside capture, see note above
+    CalculateTerminalError();
+    DirectFeedbackUpdate();
+    for (int t = 0; t < inferenceSteps; t++)
+      Step(false);
+    UpdateWeights();
+  };
+
   if (device == DeviceType::DEVICE_GPU)
   {
     if (!graphCaptured || capturedInferenceSteps != inferenceSteps)
     {
       backend->BeginGraphCapture();
-      ProjectForward(); // now inside capture, see note above
-      CalculateTerminalError();
-      DirectFeedbackUpdate();
-      for (int t = 0; t < inferenceSteps; t++)
-        Step(false);
-      UpdateWeights();
+      trainPass();
       bool captureOk = backend->EndGraphCapture();
 
       if (captureOk)
@@ -564,22 +569,12 @@ float DirectKPPCNetwork::TrainStep(const std::vector<float>& x, const std::vecto
     }
     else
     {
-      ProjectForward();
-      CalculateTerminalError();
-      DirectFeedbackUpdate();
-      for (int t = 0; t < inferenceSteps; t++)
-        Step(false);
-      UpdateWeights();
+      trainPass();
     }
   }
   else
   {
-    ProjectForward();
-    CalculateTerminalError();
-    DirectFeedbackUpdate();
-    for (int t = 0; t < inferenceSteps; t++)
-      Step(false);
-    UpdateWeights();
+    trainPass();
   }
 
   float finalEnergy = 0.0f;
