@@ -1019,6 +1019,14 @@ if(DEEPITY_BUILD_TESTS)
         )
         list(APPEND DEEPITY_TEST_TARGETS CUDALaunchErrorVerify)
 
+        add_executable(CUDAErrorPropagationVerify tests/tCUDAErrorPropagationVerify.cpp)
+        target_link_libraries(CUDAErrorPropagationVerify PRIVATE Deepity)
+        set_target_properties(CUDAErrorPropagationVerify PROPERTIES
+            RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin
+        )
+        add_test(NAME CUDAErrorPropagationVerify COMMAND CUDAErrorPropagationVerify)
+        list(APPEND DEEPITY_TEST_TARGETS CUDAErrorPropagationVerify)
+
         add_executable(CUDAIntRoundtripVerify tests/tCUDAIntRoundtripVerify.cpp)
         target_link_libraries(CUDAIntRoundtripVerify PRIVATE Deepity)
         set_target_properties(CUDAIntRoundtripVerify PROPERTIES
