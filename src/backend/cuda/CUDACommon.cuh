@@ -26,6 +26,9 @@ inline cudaError_t Record(cudaError_t err, const char* what, const char* file, i
 {
   if (err == cudaSuccess)
     return err;
+  // Non-sticky errors stay in the runtime's "last error" slot, so clear it or the next
+  // launch check would record the same failure again.
+  cudaGetLastError();
   std::lock_guard<std::mutex> lock(errorMutex);
   if (hasError.load())
     return err;
@@ -38,6 +41,7 @@ inline cudaError_t Record(cudaError_t err, const char* what, const char* file, i
 /// @brief Forgets a recorded error, used when a failed graph capture is abandoned.
 inline void Clear()
 {
+  cudaGetLastError();
   std::lock_guard<std::mutex> lock(errorMutex);
   hasError.store(false);
   firstError.clear();
