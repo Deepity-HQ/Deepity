@@ -12,7 +12,11 @@ earlier history.
 
 ## [Unreleased]
 
+## [0.1.0a9] - 2026-12-17
+
 ### Added
+
+- `tests/pyDlpackVerify.py` covers DLPack input (#72): every wrapper class takes any object exporting `__dlpack__` (torch, JAX) and gives the same predictions and weights as numpy, including float64 input and read-only exports. It uses stand-in exporters, and real torch and JAX arrays when installed. CUDA-tensor input on `FullPCN` is still untested on a GPU.
 
 - `configure()` can be called again on a built network, on every wrapper class (#103). Like `DKPPCN` already did, it keeps the layers and weights and applies the new settings (rates, lambda, optimizer, `center_weights`, `use_cross_entropy`; on `FullPCN` also iPC, ePC and momentum). It no longer raises "was already called". `FullPCN` raises a `ValueError` naming any setting that is baked in at compile time and would change (muPC scaling, residual connections, bPC). Call `randomize_weights(seed)` to reinitialize. No C++ change was needed, since only the settings were ever re-applied. `tests/pyReconfigureVerify.py` covers it.
 
@@ -122,7 +126,7 @@ earlier history.
 
 ### Fixed
 
-- CUDA errors are no longer swallowed (#102). The backend records the first CUDA error from any kernel launch, copy, memset, graph launch or sync, and `Synchronize()`, `CopyToHost()`, `CopyCounterToHost()` and `CopyCounterFromHost()` now throw it as `std::runtime_error` (a `RuntimeError` in Python), so an out-of-memory or illegal address no longer gives silently wrong results. A failed CUDA-graph capture clears any error recorded inside it, since the existing fallback to eager launches handles that case. Those four functions, `Tensor::CopyToHost` and `ResyncLogPrecision()` lost `noexcept`. Not yet run on a GPU. Errors in `noexcept` functions (`Sum()`, the fused ops) are recorded and surface at the next sync or copy.
+- CUDA errors are no longer swallowed (#102). The backend records the first CUDA error from any kernel launch, copy, memset, graph launch or sync, and `Synchronize()`, `CopyToHost()`, `CopyCounterToHost()` and `CopyCounterFromHost()` now throw it as `std::runtime_error` (a `RuntimeError` in Python), so an out-of-memory or illegal address no longer gives silently wrong results. A failed CUDA-graph capture clears any error recorded inside it, since the existing fallback to eager launches handles that case. Those four functions, `Tensor::CopyToHost` and `ResyncLogPrecision()` lost `noexcept`. Verified on an A100 with `tests/tCUDAErrorPropagationVerify.cpp`. Errors in `noexcept` functions (`Sum()`, the fused ops) are recorded and surface at the next sync or copy.
 
 - `SimplePCNetwork::TrainStepWithProjection` on a GPU skipped `ProjectForward()` when CUDA graph capture failed and it fell back to plain execution, so that call trained from zero beliefs while the captured and CPU paths projected. Found while merging the three copies of the settle sequence into one (#95). The same merge now covers `FullPCNetwork(T)` and the Simple, Conv, SimpleConv, Discriminative, GaussSeidel, DKP and FullConv networks; behavior is otherwise unchanged.
 
@@ -147,6 +151,12 @@ When cutting a release:
   4. Bump the version in pyproject.toml to match
 -->
 
+## [0.1.0a8] - 2026-11-12
+
+### Added
+
+- Weight centering. It makes sure an activation is applied last, which clamps layers predictably. This adds some performance overhead, but may be worth it for constrained problems.
+
 ## [0.1.0a7] - 2026-11-09
 
 ### Added
@@ -169,7 +179,9 @@ When cutting a release:
 - Initial tracked release.
 -->
 
-[Unreleased]: https://github.com/Deepity-HQ/Deepity/compare/v0.1.0a7...HEAD
+[Unreleased]: https://github.com/Deepity-HQ/Deepity/compare/v0.1.0a9...HEAD
+[0.1.0a9]: https://github.com/Deepity-HQ/Deepity/compare/v0.1.0a8...v0.1.0a9
+[0.1.0a8]: https://github.com/Deepity-HQ/Deepity/compare/v0.1.0a7...v0.1.0a8
 [0.1.0a7]: https://github.com/Deepity-HQ/Deepity/compare/v0.1.0a6...v0.1.0a7
 
 ## Versioning
