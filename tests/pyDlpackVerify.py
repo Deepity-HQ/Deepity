@@ -88,13 +88,13 @@ def run(make, wrap):
 
 WRAPPERS = {"an exporter": Exporter, "a float64 exporter": lambda a: Exporter(a.astype(np.float64))}
 try:
-    import torch
+    import torch  # pyright: ignore[reportMissingImports]
 
     WRAPPERS["a torch tensor"] = torch.from_numpy
 except ImportError:
     print("SKIPPED: torch not installed")
 try:
-    import jax.numpy as jnp
+    import jax.numpy as jnp  # pyright: ignore[reportMissingImports]
 
     WRAPPERS["a JAX array"] = jnp.asarray
 except ImportError:
