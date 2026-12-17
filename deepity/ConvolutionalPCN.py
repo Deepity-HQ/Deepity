@@ -189,6 +189,7 @@ class ConvolutionalPCN(ModelFileMixin, dy.ConvPCNetwork):
 
         for layer in self.layers:
             layer.set_learning_rate(learning_rate)
+        self.invalidate_captured_graphs()
 
         self._learning_rate = learning_rate
 
@@ -198,6 +199,7 @@ class ConvolutionalPCN(ModelFileMixin, dy.ConvPCNetwork):
 
         for layer in self.layers:
             layer.set_inference_rate(inference_rate)
+        self.invalidate_captured_graphs()
 
         self._inference_rate = inference_rate
 
@@ -207,6 +209,7 @@ class ConvolutionalPCN(ModelFileMixin, dy.ConvPCNetwork):
 
         for layer in self.layers:
             layer.set_precision_rate(precision_rate)
+        self.invalidate_captured_graphs()
 
         self._precision_rate = precision_rate
 
@@ -216,6 +219,7 @@ class ConvolutionalPCN(ModelFileMixin, dy.ConvPCNetwork):
 
         for layer in self.layers:
             layer.set_lambda(lmbda)
+        self.invalidate_captured_graphs()
 
         self._lambda = lmbda
 

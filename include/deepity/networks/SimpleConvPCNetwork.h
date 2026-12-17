@@ -25,6 +25,17 @@ class PCNDiagnostics;
 class SimpleConvPCNetwork
 {
 public:
+  /// @brief Makes the next TrainStep()/Predict() record their CUDA graphs again. Rates, lambda and
+  /// the optimizer are baked into captured kernels, so call this after changing any of them.
+  /// No-op on CPU.
+  void InvalidateCapturedGraphs() noexcept
+  {
+    graphCaptured = false;
+    graphCapturedWithProjection = false;
+    predictGraphCaptured = false;
+    predictGraphCapturedWithProjection = false;
+  }
+
   /// @brief Constructs an empty network; add layers via AddLayer(),
   /// then Compile() before use.
   /// @param batchSize Fixed batch size for every layer.

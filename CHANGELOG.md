@@ -126,6 +126,15 @@ earlier history.
 
 ### Fixed
 
+- Changing the learning rate (SGD), inference rate, precision rate, lambda or optimizer after the first step on a CUDA device was ignored by every network that records CUDA graphs, since those values are baked into the recorded kernels. Every network now has `invalidate_captured_graphs()`, and every rate and optimizer setter calls it, so the next step records again. `fit(decay_rate=...)` on a GPU was affected.
+- `FullPCN.train_step(..., inference_steps=0)` trained the lower layers on the previous batch's hidden errors, because `BeginBatch()` no longer zeroed them. With no settling steps it now does a full reset.
+- A rejected late `set_use_epc(True)` left the network's ePC flag on, so training afterwards wrote through an unallocated buffer. The flag is now set only after every layer accepts it.
+- `SimplePCNetworkT` with cross-entropy overwrote the clamped target with logits during training and never gave `Predict()` the logits readout. The readout moved into `Predict()`. All networks now share one `ReadOutLogits()` helper in `utils/LayerError.h` instead of ten copies.
+- `deepity.load()` refuses a `GaussSeidelPCN` file saved before the network got its terminal layer, instead of loading it and predicting through an untrained matrix. Retrain and save again. New files carry a `terminal_layer` marker.
+- `deepity.load()` no longer fails on a model file whose saved `dist` is not `"normal"`, `"normal(a,b)"` or `"uniform(a,b)"` (for example a bare `"uniform"`, which used to mean normal). It warns and uses `"normal"`. The `randomize_weights` docstrings list the accepted forms.
+- A `FullPCN.configure()` re-run that is rejected part-way (for example `optimizer="ADAM"` on an SGD build) now restores every setting it had already changed.
+- `DiscriminativePCNetwork::TrainStep` had three copies of the settle sequence. It now uses one `trainPass` lambda like the others.
+
 - CUDA errors are no longer swallowed (#102). The backend records the first CUDA error from any kernel launch, copy, memset, graph launch or sync, and `Synchronize()`, `CopyToHost()`, `CopyCounterToHost()` and `CopyCounterFromHost()` now throw it as `std::runtime_error` (a `RuntimeError` in Python), so an out-of-memory or illegal address no longer gives silently wrong results. A failed CUDA-graph capture clears any error recorded inside it, since the existing fallback to eager launches handles that case. Those four functions, `Tensor::CopyToHost` and `ResyncLogPrecision()` lost `noexcept`. Verified on an A100 with `tests/tCUDAErrorPropagationVerify.cpp`. Errors in `noexcept` functions (`Sum()`, the fused ops) are recorded and surface at the next sync or copy.
 
 - `SimplePCNetwork::TrainStepWithProjection` on a GPU skipped `ProjectForward()` when CUDA graph capture failed and it fell back to plain execution, so that call trained from zero beliefs while the captured and CPU paths projected. Found while merging the three copies of the settle sequence into one (#95). The same merge now covers `FullPCNetwork(T)` and the Simple, Conv, SimpleConv, Discriminative, GaussSeidel, DKP and FullConv networks; behavior is otherwise unchanged.

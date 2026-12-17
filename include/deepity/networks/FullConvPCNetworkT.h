@@ -1,5 +1,6 @@
 #pragma once
 #include <deepity/utils/DenormalGuard.h>
+#include <deepity/utils/LayerError.h>
 #include <deepity/utils/RandomizeDistribution.h>
 #include <algorithm>
 #include <cmath>
@@ -327,13 +328,8 @@ public:
       else
         Step();
     }
-    if (inferenceSteps > 0 && terminal->GetCrossEntropy())
-    {
-      FullConvPCLayerT<T, AccumT>* below = layers[layers.size() - 2].get();
-      below->ComputeMuOnly();
-      size_t n = below->GetBatchSize() * below->GetOutputSize();
-      backend->Copy(terminal->GetBeliefs(), below->GetMu(), n);
-    }
+    if (inferenceSteps > 0)
+      ReadOutLogits(layers, terminal, *backend);
 
     const T* beliefs = terminal->GetBeliefs();
     size_t count = terminal->GetBatchSize() * terminal->GetInputSize();

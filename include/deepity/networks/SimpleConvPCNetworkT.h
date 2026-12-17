@@ -1,5 +1,6 @@
 #pragma once
 #include <deepity/utils/RandomizeDistribution.h>
+#include <deepity/utils/LayerError.h>
 #include <deepity/backend/BackendT.h>
 #include <deepity/layers/SimpleConvPCLayerT.h>
 #include <deepity/utils/DeviceMemoryArena.h>
@@ -201,13 +202,8 @@ public:
       UpdateState();
     }
 
-    // With cross-entropy the terminal would drift toward probabilities; report the logits it settles to.
-    if (inferenceSteps > 0 && GetTerminalLayer()->GetCrossEntropy())
-    {
-      auto* below = layers[layers.size() - 2].get();
-      below->ComputeMuOnly();
-      backend->Copy(GetTerminalLayer()->GetBeliefs(), below->GetMu(), below->GetBatchSize() * below->GetOutputSize());
-    }
+    if (inferenceSteps > 0)
+      ReadOutLogits(layers, GetTerminalLayer(), *backend);
 
     SimpleConvPCLayerT<T, AccumT>* terminal = GetTerminalLayer();
     const T* beliefs = terminal->GetBeliefs();

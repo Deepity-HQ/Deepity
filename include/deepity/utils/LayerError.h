@@ -26,4 +26,16 @@ inline AccumT ComputeLayerError(Backend& backend, bool crossEntropy, bool needEn
   backend.ComputeError(e, z, mu, batchSize * size);
   return AccumT(0);
 }
+/// @brief With cross-entropy on, the terminal beliefs settle toward probabilities. Predict reports
+/// the logits instead: the layer below's prediction mu, copied into the terminal beliefs. Does
+/// nothing without cross-entropy. Call only after settling, with at least one settling step.
+template <typename Layers, typename Terminal, typename Backend>
+inline void ReadOutLogits(const Layers& layers, Terminal* terminal, Backend& backend) noexcept
+{
+  if (!terminal->GetCrossEntropy())
+    return;
+  auto* below = layers[layers.size() - 2].get();
+  below->ComputeMuOnly();
+  backend.Copy(terminal->GetBeliefs(), below->GetMu(), below->GetBatchSize() * below->GetOutputSize());
+}
 } // namespace Deep

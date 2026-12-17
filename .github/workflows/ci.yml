@@ -132,6 +132,12 @@ jobs:
           GOMP_SPINCOUNT: "0"
         run: python tests/pyDlpackVerify.py
 
+      - name: Review fixes
+        env:
+          OMP_WAIT_POLICY: PASSIVE
+          GOMP_SPINCOUNT: "0"
+        run: python tests/pyReviewFixesVerify.py
+
       - name: Re-running configure()
         env:
           OMP_WAIT_POLICY: PASSIVE
@@ -301,6 +307,7 @@ jobs:
           python tests/pyCrossEntropyVerify.py
           python tests/pyFitArgsVerify.py
           python tests/pyDlpackVerify.py
+          python tests/pyReviewFixesVerify.py
 
       - name: Upload build log
         if: always()

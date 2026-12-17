@@ -82,6 +82,9 @@ template <typename NetT> void BindModelFiles(nb::module_& m, const char* classNa
 template <typename NetT> void BindCommonPCNetwork(nb::class_<NetT>& cls, const char* className)
 {
   cls.def(nb::init<int>(), nb::arg("batch_size"), "Construct a network with a fixed batch size.")
+      .def("invalidate_captured_graphs", &NetT::InvalidateCapturedGraphs,
+           "Makes the next train_step()/predict() record their CUDA graphs again. Call after "
+           "changing a rate, lambda or the optimizer by hand. No-op on CPU.")
       .def(
           "randomize_weights",
           [](NetT& self, std::optional<uint32_t> seed, const std::string& distribution)
@@ -198,6 +201,8 @@ void BindFullPCNetworkT(nb::module_& m, const char* className)
                    "Predictive Coding Network combining muPC scaling, optional residual "
                    "connections, and DKP direct feedback, templated over its storage type -- "
                    "see FullPCNetwork for the float32 default.")
+      .def("invalidate_captured_graphs", &NetT::InvalidateCapturedGraphs,
+           "Makes the next train_step()/predict() record their CUDA graphs again. No-op on CPU.")
       .def(
           "__init__",
           [](NetT* self, int batch_size, const std::string& device)
@@ -270,7 +275,7 @@ void BindFullPCNetworkT(nb::module_& m, const char* className)
           nb::arg("seed") = nb::none(), nb::arg("distribution") = "normal",
           "Randomizes every layer's weights (and biases) in place. `seed` "
           "gives a reproducible run (None uses a nondeterministic seed); "
-          "`distribution` is \"normal\" or \"uniform\".")
+          "`distribution` is \"normal\", \"normal(mean,std)\" or \"uniform(min,max)\"; anything else raises ValueError.")
       .def("reset_state", &NetT::ResetState, "Resets the beliefs z on every layer.")
       .def(
           "clamp_input",
@@ -724,6 +729,9 @@ void bind_networks(nb::module_& m)
 
   nb::class_<Deep::GaussSeidelPCNetwork>(
       m, "GaussSeidelPCNetwork", "Predictive Coding Network with Gauss-Seidel settling dynamics.")
+      .def("invalidate_captured_graphs", &Deep::GaussSeidelPCNetwork::InvalidateCapturedGraphs,
+           "Makes the next train_step()/predict() record their CUDA graphs again. Call after "
+           "changing a rate, lambda or the optimizer by hand. No-op on CPU.")
       .def(
           "__init__",
           [](Deep::GaussSeidelPCNetwork* self, int batch_size, const std::string& device)
@@ -780,7 +788,7 @@ void bind_networks(nb::module_& m)
           nb::arg("distribution") = "normal",
           "Randomizes every layer's weights (and biases) in place. `seed` "
           "gives a reproducible run (None uses a nondeterministic seed); "
-          "`distribution` is \"normal\" or \"uniform\".")
+          "`distribution` is \"normal\", \"normal(mean,std)\" or \"uniform(min,max)\"; anything else raises ValueError.")
       .def("reset_state", &Deep::GaussSeidelPCNetwork::ResetState,
            "Resets the beliefs z on every layer.")
       .def(
@@ -916,6 +924,9 @@ void bind_networks(nb::module_& m)
       m,
       "DirectKPPCNetwork",
       "Predictive Coding Network with Direct Kolen-Pollack feedback alignment.")
+      .def("invalidate_captured_graphs", &Deep::DirectKPPCNetwork::InvalidateCapturedGraphs,
+           "Makes the next train_step()/predict() record their CUDA graphs again. Call after "
+           "changing a rate, lambda or the optimizer by hand. No-op on CPU.")
       .def(
           "__init__",
           [](Deep::DirectKPPCNetwork* self, int batch_size, const std::string& device)
@@ -978,7 +989,7 @@ void bind_networks(nb::module_& m)
           nb::arg("distribution") = "normal",
           "Randomizes every layer's weights (and biases) in place. `seed` "
           "gives a reproducible run (None uses a nondeterministic seed); "
-          "`distribution` is \"normal\" or \"uniform\".")
+          "`distribution` is \"normal\", \"normal(mean,std)\" or \"uniform(min,max)\"; anything else raises ValueError.")
       .def("reset_state", &Deep::DirectKPPCNetwork::ResetState,
            "Resets the beliefs z on every layer.")
       .def(
@@ -1149,6 +1160,9 @@ void bind_networks(nb::module_& m)
                                   "Predictive Coding Network combining muPC scaling, optional "
                                   "residual connections, and DKP direct feedback, every extra OFF "
                                   "by default, matching FullPCLayer's own defaults.")
+      .def("invalidate_captured_graphs", &Deep::FullPCNetwork::InvalidateCapturedGraphs,
+           "Makes the next train_step()/predict() record their CUDA graphs again. Call after "
+           "changing a rate, lambda or the optimizer by hand. No-op on CPU.")
       .def(
           "__init__",
           [](Deep::FullPCNetwork* self, int batch_size, const std::string& device)
@@ -1249,7 +1263,7 @@ void bind_networks(nb::module_& m)
           nb::arg("distribution") = "normal",
           "Randomizes every layer's weights (and biases) in place. `seed` "
           "gives a reproducible run (None uses a nondeterministic seed); "
-          "`distribution` is \"normal\" or \"uniform\".")
+          "`distribution` is \"normal\", \"normal(mean,std)\" or \"uniform(min,max)\"; anything else raises ValueError.")
       .def("reset_state", &Deep::FullPCNetwork::ResetState,
            "Resets the beliefs z on every layer.")
       .def(
@@ -1432,6 +1446,9 @@ void bind_networks(nb::module_& m)
       "FullConvPCNetwork",
       "Convolutional analog of FullPCNetwork: every PC variant, each independently "
       "toggleable, off by default so plain defaults reproduce plain conv PC settling.")
+      .def("invalidate_captured_graphs", &Deep::FullConvPCNetwork::InvalidateCapturedGraphs,
+           "Makes the next train_step()/predict() record their CUDA graphs again. Call after "
+           "changing a rate, lambda or the optimizer by hand. No-op on CPU.")
       .def(
           "__init__",
           [](Deep::FullConvPCNetwork* self, int batch_size, const std::string& device)
@@ -1569,7 +1586,7 @@ void bind_networks(nb::module_& m)
           nb::arg("distribution") = "normal",
           "Randomizes every layer's weights (and biases) in place. `seed` "
           "gives a reproducible run (None uses a nondeterministic seed); "
-          "`distribution` is \"normal\" or \"uniform\".")
+          "`distribution` is \"normal\", \"normal(mean,std)\" or \"uniform(min,max)\"; anything else raises ValueError.")
       .def("reset_state", &Deep::FullConvPCNetwork::ResetState,
            "Resets the beliefs z on every layer.")
       .def(
@@ -1722,6 +1739,9 @@ void bind_networks(nb::module_& m)
            });
 
   nb::class_<Deep::ConvPCNetwork>(m, "ConvPCNetwork", "Convolutional Predictive Coding Network.")
+      .def("invalidate_captured_graphs", &Deep::ConvPCNetwork::InvalidateCapturedGraphs,
+           "Makes the next train_step()/predict() record their CUDA graphs again. Call after "
+           "changing a rate, lambda or the optimizer by hand. No-op on CPU.")
       .def(
           "__init__",
           [](Deep::ConvPCNetwork* self, int batch_size, const std::string& device)
@@ -1804,7 +1824,7 @@ void bind_networks(nb::module_& m)
           nb::arg("distribution") = "normal",
           "Randomizes every layer's weights (and biases) in place. `seed` "
           "gives a reproducible run (None uses a nondeterministic seed); "
-          "`distribution` is \"normal\" or \"uniform\".")
+          "`distribution` is \"normal\", \"normal(mean,std)\" or \"uniform(min,max)\"; anything else raises ValueError.")
       .def(
           "clamp_input",
           [](Deep::ConvPCNetwork& self, FloatArray input)
@@ -1938,6 +1958,9 @@ void bind_networks(nb::module_& m)
                                         "SimpleConvPCNetwork",
                                         "Convolutional Predictive Coding Network built from "
                                         "SimpleConvPCLayers (precision-free, AdamW-capable).")
+      .def("invalidate_captured_graphs", &Deep::SimpleConvPCNetwork::InvalidateCapturedGraphs,
+           "Makes the next train_step()/predict() record their CUDA graphs again. Call after "
+           "changing a rate, lambda or the optimizer by hand. No-op on CPU.")
       .def(
           "__init__",
           [](Deep::SimpleConvPCNetwork* self, int batch_size, const std::string& device)
@@ -2027,7 +2050,7 @@ void bind_networks(nb::module_& m)
           nb::arg("distribution") = "normal",
           "Randomizes every layer's weights (and biases) in place. `seed` "
           "gives a reproducible run (None uses a nondeterministic seed); "
-          "`distribution` is \"normal\" or \"uniform\".")
+          "`distribution` is \"normal\", \"normal(mean,std)\" or \"uniform(min,max)\"; anything else raises ValueError.")
       .def(
           "clamp_input",
           [](Deep::SimpleConvPCNetwork& self, FloatArray input)

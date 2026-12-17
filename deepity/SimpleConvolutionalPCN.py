@@ -185,6 +185,7 @@ class SimpleConvolutionalPCN(ModelFileMixin, dy.SimpleConvPCNetwork):
 
         for layer in self.layers:
             layer.set_learning_rate(lr)
+        self.invalidate_captured_graphs()
 
         self._learning_rate = lr
 
@@ -194,6 +195,7 @@ class SimpleConvolutionalPCN(ModelFileMixin, dy.SimpleConvPCNetwork):
 
         for layer in self.layers:
             layer.set_inference_rate(ir)
+        self.invalidate_captured_graphs()
 
         self._inference_rate = ir
 
@@ -203,6 +205,7 @@ class SimpleConvolutionalPCN(ModelFileMixin, dy.SimpleConvPCNetwork):
 
         for layer in self.layers:
             layer.set_lambda(lmbda)
+        self.invalidate_captured_graphs()
 
         self._lambda = lmbda
 

@@ -6,7 +6,7 @@ import numpy as np
 import numpy.typing as npt
 
 from ._backend import dy
-from ._serialization import ModelFileMixin
+from ._serialization import ModelFileMixin, build_metadata
 from ._interop import InputArray, to_numpy
 from .layer import Layer, Linear, Activation
 from .utils import _fit_with_progress, _resolve_steps
@@ -223,6 +223,9 @@ class GaussSeidelPCN(ModelFileMixin, dy.GaussSeidelPCNetwork):
 
         return self
 
+    def _file_metadata(self) -> dict[str, str]:
+        return build_metadata(self, "GaussSeidelPCN", self._current_hyperparameters(), None, {"terminal_layer": True})
+
     def _current_hyperparameters(self) -> dict:
         return {"learning_rate": self._learning_rate, "inference_rate": self._inference_rate, "lmbda": self._lambda, "optimizer": self._optimizer, "center_weights": self._center_weights, "use_cross_entropy": getattr(self, "_use_cross_entropy", False)}
 
@@ -239,6 +242,7 @@ class GaussSeidelPCN(ModelFileMixin, dy.GaussSeidelPCNetwork):
 
         for layer in self.layers:
             layer.set_lambda(lmbda)
+        self.invalidate_captured_graphs()
 
         self._lambda = lmbda
 
@@ -275,6 +279,7 @@ class GaussSeidelPCN(ModelFileMixin, dy.GaussSeidelPCNetwork):
 
         for layer in self.layers:
             layer.set_inference_rate(ir)
+        self.invalidate_captured_graphs()
 
     def compile(self) -> None:
         """Compile the backend network."""

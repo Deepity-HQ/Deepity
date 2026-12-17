@@ -1,4 +1,5 @@
 #include <deepity/utils/DenormalGuard.h>
+#include <deepity/utils/LayerError.h>
 #include <deepity/utils/RandomizeDistribution.h>
 #include <cmath>
 #include <deepity/networks/FullConvPCNetwork.h>
@@ -383,13 +384,8 @@ std::vector<float> FullConvPCNetwork::Predict(const std::vector<float>& x, int i
       else
         Step();
     }
-    if (inferenceSteps > 0 && terminal->GetCrossEntropy())
-    {
-      FullConvPCLayer* below = layers[layers.size() - 2].get();
-      below->ComputeMuOnly();
-      size_t n = below->GetBatchSize() * below->GetOutputSize();
-      backend->Copy(terminal->GetBeliefs(), below->GetMu(), n);
-    }
+    if (inferenceSteps > 0)
+      ReadOutLogits(layers, terminal, *backend);
   };
 
   if (device == DeviceType::DEVICE_GPU)

@@ -1,5 +1,6 @@
 #pragma once
 #include <deepity/utils/RandomizeDistribution.h>
+#include <deepity/utils/LayerError.h>
 #include <algorithm>
 #include <cmath>
 #include <deepity/backend/BackendT.h>
@@ -113,11 +114,13 @@ public:
 
   /// @brief Prepares for a new batch. Clamping and ProjectForward() overwrite every belief before
   /// it is read, so only momentum needs zeroing; ePC also reads the previous errors, so it gets
-  /// the full ResetState().
-  void BeginBatch() noexcept
+  /// the full ResetState(). With no settling steps nothing recomputes the hidden errors, so that
+  /// case resets them too.
+  void BeginBatch(int inferenceSteps) noexcept
   {
+    const bool fullReset = useEPC || inferenceSteps < 1;
     for (auto& l : layers)
-      useEPC ? l->ResetState() : l->ResetMomentum();
+      fullReset ? l->ResetState() : l->ResetMomentum();
   }
 
   /// @brief Clamps the input to the first layer.
@@ -288,7 +291,7 @@ public:
   {
     DenormalGuard denormals;
     DynamicThread(batchSize);
-    BeginBatch();
+    BeginBatch(inferenceSteps);
     Clamp(x);
     GetTerminalLayer()->ClampState(y);
 
@@ -371,7 +374,7 @@ public:
   {
     DenormalGuard denormals;
     DynamicThread(batchSize);
-    BeginBatch();
+    BeginBatch(inferenceSteps);
     Clamp(x);
     if (!useBidirectional)
       inferenceSteps = 0;
@@ -391,13 +394,8 @@ public:
       ProjectForward();
       for (int t = 0; t < inferenceSteps; t++)
         settleStep();
-      if (inferenceSteps > 0 && terminal->GetCrossEntropy())
-      {
-        FullPCLayerT<T, AccumT>* below = layers[layers.size() - 2].get();
-        below->ComputeMuOnly();
-        size_t n = below->GetBatchSize() * below->GetOutputSize();
-        backend->Copy(terminal->GetBeliefs(), below->GetMu(), n);
-      }
+      if (inferenceSteps > 0)
+        ReadOutLogits(layers, terminal, *backend);
     };
 
     if (device == DeviceType::DEVICE_GPU)
@@ -625,13 +623,13 @@ public:
   {
     if (enabled && useBidirectional)
       throw std::invalid_argument("FullPCNetworkT: ePC cannot combine with bidirectional PC.");
-    useEPC = enabled;
     for (size_t i = 1; i + 1 < layers.size(); ++i)
-      layers[i]->SetUseEPC(enabled);
+      layers[i]->SetUseEPC(enabled); // throws first if ePC was trimmed away at Compile()
+    useEPC = enabled;
     InvalidateCapturedGraphs();
   }
 
-private:
+public:
   /// @brief Forces TrainStep()/Predict() to recapture their CUDA graphs
   /// on their next call. No-op on CPU.
   void InvalidateCapturedGraphs() noexcept
@@ -640,6 +638,7 @@ private:
     predictGraphCaptured = false;
   }
 
+private:
   std::vector<std::unique_ptr<FullPCLayerT<T, AccumT>>> layers;
 
   std::unique_ptr<IComputeBackendT<T, AccumT>> backend;

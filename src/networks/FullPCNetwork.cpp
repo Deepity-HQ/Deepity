@@ -1,4 +1,5 @@
 #include <deepity/utils/RandomizeDistribution.h>
+#include <deepity/utils/LayerError.h>
 #include <algorithm>
 #include <cmath>
 #include <deepity/networks/FullPCNetwork.h>
@@ -44,10 +45,11 @@ void FullPCNetwork::ResetState() noexcept
     l->ResetState();
 }
 
-void FullPCNetwork::BeginBatch() noexcept
+void FullPCNetwork::BeginBatch(int inferenceSteps) noexcept
 {
+  const bool fullReset = useEPC || inferenceSteps < 1;
   for (auto& l : layers)
-    useEPC ? l->ResetState() : l->ResetMomentum();
+    fullReset ? l->ResetState() : l->ResetMomentum();
 }
 
 void FullPCNetwork::Clamp(const std::vector<float>& input)
@@ -155,7 +157,7 @@ float FullPCNetwork::TrainStep(const std::vector<float>& x, const std::vector<fl
 {
   DenormalGuard denormals;
   DynamicThread(batchSize);
-  BeginBatch();
+  BeginBatch(inferenceSteps);
   Clamp(x);
   GetTerminalLayer()->ClampState(y);
   return TrainStepSettle(inferenceSteps);
@@ -166,7 +168,7 @@ float FullPCNetwork::TrainStepDevice(const float* xDevice, size_t xN, const floa
 {
   DenormalGuard denormals;
   DynamicThread(batchSize);
-  BeginBatch();
+  BeginBatch(inferenceSteps);
   ClampDevice(xDevice, xN);
   GetTerminalLayer()->ClampStateDevice(yDevice, yN);
   return TrainStepSettle(inferenceSteps);
@@ -252,7 +254,7 @@ std::vector<float> FullPCNetwork::Predict(const std::vector<float>& x, int infer
 {
   DenormalGuard denormals;
   DynamicThread(batchSize);
-  BeginBatch();
+  BeginBatch(inferenceSteps);
   Clamp(x);
   return PredictSettle(inferenceSteps);
 }
@@ -262,7 +264,7 @@ std::vector<float> FullPCNetwork::PredictDevice(const float* xDevice, size_t xN,
 {
   DenormalGuard denormals;
   DynamicThread(batchSize);
-  BeginBatch();
+  BeginBatch(inferenceSteps);
   ClampDevice(xDevice, xN);
   return PredictSettle(inferenceSteps);
 }
@@ -293,13 +295,8 @@ std::vector<float> FullPCNetwork::PredictSettle(int inferenceSteps)
     ProjectForward();
     for (int t = 0; t < inferenceSteps; t++)
       settleStep();
-    if (inferenceSteps > 0 && terminal->GetCrossEntropy())
-    {
-      FullPCLayer* below = layers[layers.size() - 2].get();
-      below->ComputeMuOnly();
-      size_t n = below->GetBatchSize() * below->GetOutputSize();
-      backend->Copy(terminal->GetBeliefs(), below->GetMu(), n);
-    }
+    if (inferenceSteps > 0)
+      ReadOutLogits(layers, terminal, *backend);
   };
 
   if (device == DeviceType::DEVICE_GPU)

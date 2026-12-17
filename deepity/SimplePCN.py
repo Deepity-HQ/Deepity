@@ -250,6 +250,7 @@ class SimplePCN(ModelFileMixin, dy.SimplePCNetwork):
 
         for layer in self.layers:
             layer.set_lambda(lmbda)
+        self.invalidate_captured_graphs()
 
         self._lambda = lmbda
 
@@ -269,6 +270,7 @@ class SimplePCN(ModelFileMixin, dy.SimplePCNetwork):
 
         for layer in self.layers:
             layer.set_learning_rate(lr)
+        self.invalidate_captured_graphs()
 
     def set_inference_rate(self, ir: float) -> None:
         """Set the inference/settling rate on every layer."""
@@ -278,6 +280,7 @@ class SimplePCN(ModelFileMixin, dy.SimplePCNetwork):
 
         for layer in self.layers:
             layer.set_inference_rate(ir)
+        self.invalidate_captured_graphs()
 
     def set_optimizer(self, optimizer: str) -> None:
         """Set the optimizer used for the forward weights: SGD, ADAM, or ADAMW."""
@@ -379,6 +382,7 @@ class SimplePCN(ModelFileMixin, dy.SimplePCNetwork):
 
         for layer in self.layers:
             layer.set_mu_cache_threshold(threshold)
+        self.invalidate_captured_graphs()
 
     def fit_iavg(
         self,

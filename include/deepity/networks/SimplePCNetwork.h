@@ -35,6 +35,16 @@ namespace Deep
 class SimplePCNetwork
 {
 public:
+  /// @brief Makes the next TrainStep()/Predict() record their CUDA graphs again. Rates, lambda and
+  /// the optimizer are baked into captured kernels, so call this after changing any of them.
+  /// No-op on CPU.
+  void InvalidateCapturedGraphs() noexcept
+  {
+    graphCaptured = false;
+    predictGraphCaptured = false;
+    plainPredictGraphCaptured = false;
+  }
+
   /// @brief Constructs an empty network with a predetermined batch size.
   /// @param batchSize Batch size
   /// @param device Which device this network's layers should run
@@ -159,6 +169,7 @@ public:
   /// @param o The optimizer type to apply.
   void SetOptimizer(OptimizerType o) noexcept
   {
+    InvalidateCapturedGraphs();
     for (auto& layer : layers)
       layer->SetOptimizer(o);
   }

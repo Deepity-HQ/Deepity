@@ -1,4 +1,5 @@
 #include <deepity/utils/DenormalGuard.h>
+#include <deepity/utils/LayerError.h>
 #include <deepity/utils/RandomizeDistribution.h>
 #include <deepity/backend/CPUBackend.h>
 #include <deepity/networks/SimplePCNetwork.h>
@@ -121,13 +122,8 @@ std::vector<float> SimplePCNetwork::Predict(const std::vector<float>& x, int inf
       CalculateState(false);
       UpdateState();
     }
-    // With cross-entropy the terminal would drift toward probabilities; report the logits it settles to.
-    if (inferenceSteps > 0 && GetTerminalLayer()->GetCrossEntropy())
-    {
-      auto* below = layers[layers.size() - 2].get();
-      below->ComputeMuOnly();
-      backend->Copy(GetTerminalLayer()->GetBeliefs(), below->GetMu(), below->GetBatchSize() * below->GetOutputSize());
-    }
+    if (inferenceSteps > 0)
+      ReadOutLogits(layers, GetTerminalLayer(), *backend);
   };
 
   if (device == DeviceType::DEVICE_GPU)

@@ -80,8 +80,9 @@ public:
   void ResetState() noexcept;
   /// @brief Prepares for a new batch. Clamping and ProjectForward() overwrite every belief before
   /// it is read, so only momentum needs zeroing; ePC also reads the previous errors, so it gets
-  /// the full ResetState().
-  void BeginBatch() noexcept;
+  /// the full ResetState(). With no settling steps nothing recomputes the hidden errors, so that
+  /// case resets them too.
+  void BeginBatch(int inferenceSteps) noexcept;
   /// @brief Clamps the input to the first layer.
   /// @param input Reference to the input vector.
   void Clamp(const std::vector<float>& input);
@@ -131,6 +132,7 @@ public:
   /// @throws std::logic_error if Adam/AdamW is requested after an SGD Compile().
   void SetOptimizer(OptimizerType o)
   {
+    InvalidateCapturedGraphs();
     for (auto& layer : layers)
       layer->SetOptimizer(o);
   }
@@ -138,18 +140,21 @@ public:
   /// @throws std::logic_error if Adam/AdamW is requested after an SGD Compile().
   void SetPsiOptimizer(OptimizerType o)
   {
+    InvalidateCapturedGraphs();
     for (auto& layer : layers)
       layer->SetPsiOptimizer(o);
   }
   /// @brief Sets the learning rate (W) on every layer.
   void SetLearningRate(float lr) noexcept
   {
+    InvalidateCapturedGraphs();
     for (auto& layer : layers)
       layer->SetLearningRate(lr);
   }
   /// @brief Sets the feedback rate (Psi) on every layer.
   void SetFeedbackRate(float fl) noexcept
   {
+    InvalidateCapturedGraphs();
     for (auto& layer : layers)
       layer->SetFeedbackRate(fl);
   }
@@ -260,21 +265,23 @@ public:
   /// @throws std::logic_error if enabled after a Compile() that had it off.
   void SetUseEPC(bool enabled)
   {
-    useEPC = enabled;
     for (size_t i = 1; i + 1 < layers.size(); ++i)
-      layers[i]->SetUseEPC(enabled);
+      layers[i]->SetUseEPC(enabled); // throws first if ePC was trimmed away at Compile()
+    useEPC = enabled;
     InvalidateCapturedGraphs();
   }
 
-private:
+public:
   /// @brief Forces TrainStep()/Predict() to recapture their CUDA graphs
   /// on their next call. Call after any toggle that changes behavior
-  /// inside the captured region. No-op on CPU.
+  /// inside the captured region, or any rate or optimizer change. No-op on CPU.
   void InvalidateCapturedGraphs() noexcept
   {
     graphCaptured = false;
     predictGraphCaptured = false;
   }
+
+private:
   /// @brief TrainStep()/TrainStepDevice()'s shared body, run after
   /// whichever Clamp variant the caller used: the settle loop, graph
   /// capture/replay, weight update, and final energy readout.

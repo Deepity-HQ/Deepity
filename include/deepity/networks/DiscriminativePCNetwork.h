@@ -45,6 +45,17 @@ class DiscriminativePCNetwork
   bool autoSize = true;
 
 public:
+  /// @brief Makes the next TrainStep()/Predict() record their CUDA graphs again. Rates, lambda and
+  /// the optimizer are baked into captured kernels, so call this after changing any of them.
+  /// No-op on CPU.
+  void InvalidateCapturedGraphs() noexcept
+  {
+    graphCaptured = false;
+    graphCapturedWithProjection = false;
+    predictGraphCaptured = false;
+    predictGraphCapturedWithProjection = false;
+  }
+
   /// @brief Default constructor; initializes the network with
   /// auto-batch-size detection.
   /// @param device Which device this network's layers run on.
@@ -97,6 +108,7 @@ public:
   /// call any time before Compile().
   void SetOptimizer(OptimizerType opt) noexcept
   {
+    InvalidateCapturedGraphs();
     for (auto& layer : layers)
       layer->SetOptimizer(opt);
   }
@@ -203,6 +215,7 @@ public:
   /// @param lr The new learning rate.
   void SetLearningRate(float lr)
   {
+    InvalidateCapturedGraphs();
     for (auto& layer : layers)
       layer->SetLearningRate(lr);
   }
@@ -211,6 +224,7 @@ public:
   /// @param ir The new inference rate.
   void SetInferenceRate(float ir)
   {
+    InvalidateCapturedGraphs();
     for (auto& layer : layers)
       layer->SetInferenceRate(ir);
   }
@@ -219,6 +233,7 @@ public:
   /// @param pr The new precision rate.
   void SetPrecisionRate(float pr)
   {
+    InvalidateCapturedGraphs();
     for (auto& layer : layers)
       layer->SetPrecisionRate(pr);
   }
@@ -227,6 +242,7 @@ public:
   /// @param l The new lambda value.
   void SetLambda(float l)
   {
+    InvalidateCapturedGraphs();
     for (auto& layer : layers)
       layer->SetLambda(l);
   }

@@ -160,7 +160,7 @@ void BindCommonPCLayer(nb::class_<LayerT, Deep::Layer>& cls, const char* classNa
            nb::arg("distribution") = "normal",
            "Randomizes this layer's weights (and biases) in place. `seed` gives "
            "a reproducible run (None uses a nondeterministic seed); `distribution` "
-           "is \"normal\" or \"uniform\".")
+           "is \"normal\", \"normal(mean,std)\" or \"uniform(min,max)\"; anything else raises ValueError.")
       .def("set_layer_above", &LayerT::SetLayerAbove, nb::rv_policy::reference,
            "Sets the layer immediately above this one in the network; may be "
            "None for a terminal layer.")
@@ -312,7 +312,7 @@ void BindFullPCLayerT(nb::module_& m, const char* className)
            nb::arg("distribution") = "normal",
            "Randomizes this layer's weights (and biases) in place. `seed` gives "
            "a reproducible run (None uses a nondeterministic seed); `distribution` "
-           "is \"normal\" or \"uniform\".")
+           "is \"normal\", \"normal(mean,std)\" or \"uniform(min,max)\"; anything else raises ValueError.")
       .def("set_layer_above", &LayerT::SetLayerAbove, nb::rv_policy::reference,
            "Sets the layer immediately above this one in the network; may be "
            "None for a terminal layer.")
@@ -956,7 +956,7 @@ void bind_layers(nb::module_& m)
           nb::arg("distribution") = "normal",
           "Randomizes this layer's weights (and biases) in place. `seed` gives "
           "a reproducible run (None uses a nondeterministic seed); `distribution` "
-          "is \"normal\" or \"uniform\".")
+          "is \"normal\", \"normal(mean,std)\" or \"uniform(min,max)\"; anything else raises ValueError.")
       .def("set_layer_above", &Deep::FullConvPCLayer::SetLayerAbove, nb::rv_policy::reference,
            "Sets the layer immediately above this one in the network; may be "
            "None for a terminal layer.")
@@ -1170,7 +1170,7 @@ void bind_layers(nb::module_& m)
           nb::arg("distribution") = "normal",
           "Randomizes this layer's weights (and biases) in place. `seed` gives "
           "a reproducible run (None uses a nondeterministic seed); `distribution` "
-          "is \"normal\" or \"uniform\".")
+          "is \"normal\", \"normal(mean,std)\" or \"uniform(min,max)\"; anything else raises ValueError.")
       .def("set_layer_above", &Deep::ConvPCLayer::SetLayerAbove, nb::rv_policy::reference,
            "Sets the layer immediately above this one in the network; may be "
            "None for a terminal layer.")
@@ -1366,7 +1366,7 @@ void bind_layers(nb::module_& m)
           nb::arg("distribution") = "normal",
           "Randomizes this layer's weights (and biases) in place. `seed` gives "
           "a reproducible run (None uses a nondeterministic seed); `distribution` "
-          "is \"normal\" or \"uniform\".")
+          "is \"normal\", \"normal(mean,std)\" or \"uniform(min,max)\"; anything else raises ValueError.")
       .def(
           "clamp_state",
           [](Deep::SimpleConvPCLayer& self, FloatArray input)

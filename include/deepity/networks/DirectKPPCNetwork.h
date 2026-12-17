@@ -47,6 +47,15 @@ namespace Deep
 class DirectKPPCNetwork
 {
 public:
+  /// @brief Makes the next TrainStep()/Predict() record their CUDA graphs again. Rates, lambda and
+  /// the optimizer are baked into captured kernels, so call this after changing any of them.
+  /// No-op on CPU.
+  void InvalidateCapturedGraphs() noexcept
+  {
+    graphCaptured = false;
+    predictGraphCaptured = false;
+  }
+
   /// @brief Constructs an empty network with a predetermined batch size.
   /// @param batchSize Batch size
   /// @param device Which device this network's layers should run
@@ -122,6 +131,7 @@ public:
   /// @brief Sets the optimizer used for W updates, on every layer.
   void SetOptimizer(OptimizerType o) noexcept
   {
+    InvalidateCapturedGraphs();
     graphCaptured = false; // a captured graph bakes in rates, optimizers and the batched path
     for (auto& layer : layers)
       layer->SetOptimizer(o);
@@ -129,6 +139,7 @@ public:
   /// @brief Sets the optimizer used for Psi updates, on every layer.
   void SetPsiOptimizer(OptimizerType o) noexcept
   {
+    InvalidateCapturedGraphs();
     graphCaptured = false; // a captured graph bakes in rates, optimizers and the batched path
     for (auto& layer : layers)
       layer->SetPsiOptimizer(o);
@@ -139,6 +150,7 @@ public:
   /// @brief Sets the learning rate used for W updates, on every layer.
   void SetLearningRate(float lr) noexcept
   {
+    InvalidateCapturedGraphs();
     graphCaptured = false; // a captured graph bakes in rates, optimizers and the batched path
     for (auto& layer : layers)
       layer->SetLearningRate(lr);
@@ -146,6 +158,7 @@ public:
   /// @brief Sets the learning rate used for Psi updates, on every layer.
   void SetFeedbackRate(float fl) noexcept
   {
+    InvalidateCapturedGraphs();
     graphCaptured = false; // a captured graph bakes in rates, optimizers and the batched path
     for (auto& layer : layers)
       layer->SetFeedbackRate(fl);
@@ -154,6 +167,7 @@ public:
   /// @brief Sets the inference (settling) rate on every layer.
   void SetInferenceRate(float ir) noexcept
   {
+    InvalidateCapturedGraphs();
     graphCaptured = false; // a captured graph bakes in rates, optimizers and the batched path
     for (auto& layer : layers)
       layer->SetInferenceRate(ir);
@@ -161,6 +175,7 @@ public:
   /// @brief Sets the weight decay coefficient on every layer.
   void SetLambda(float lmbda) noexcept
   {
+    InvalidateCapturedGraphs();
     graphCaptured = false; // a captured graph bakes in rates, optimizers and the batched path
     for (auto& layer : layers)
       layer->SetLambda(lmbda);
@@ -169,6 +184,7 @@ public:
   /// @brief Sets Psi's own decay on every layer (negative restores the legacy behavior).
   void SetPsiDecay(float decay) noexcept
   {
+    InvalidateCapturedGraphs();
     graphCaptured = false; // a captured graph bakes in rates, optimizers and the batched path
     for (auto& layer : layers)
       layer->SetPsiDecay(decay);

@@ -1,4 +1,5 @@
 #include <deepity/utils/RandomizeDistribution.h>
+#include <deepity/utils/LayerError.h>
 #include <deepity/backend/Backend.h>
 #include <deepity/networks/DiscriminativePCNetwork.h>
 #include <deepity/utils/DenormalGuard.h>
@@ -267,18 +268,23 @@ float DiscriminativePCNetwork::TrainStep(const std::vector<float>& x, const std:
   Clamp(x);
   GetTerminalLayer()->ClampState(y);
 
+  auto trainPass = [&]()
+  {
+    for (int t = 0; t < inferenceSteps; t++)
+    {
+      CalculateState(false);
+      UpdateState();
+    }
+    UpdateWeights();
+    UpdatePrecision();
+  };
+
   if (device == DeviceType::DEVICE_GPU)
   {
     if (!graphCaptured || capturedInferenceSteps != inferenceSteps)
     {
       backend->BeginGraphCapture();
-      for (int t = 0; t < inferenceSteps; t++)
-      {
-        CalculateState(false);
-        UpdateState();
-      }
-      UpdateWeights();
-      UpdatePrecision();
+      trainPass();
       bool captureOk = backend->EndGraphCapture();
 
       if (captureOk)
@@ -309,24 +315,12 @@ float DiscriminativePCNetwork::TrainStep(const std::vector<float>& x, const std:
     }
     else
     {
-      for (int t = 0; t < inferenceSteps; t++)
-      {
-        CalculateState(false);
-        UpdateState();
-      }
-      UpdateWeights();
-      UpdatePrecision();
+      trainPass();
     }
   }
   else
   {
-    for (int t = 0; t < inferenceSteps; t++)
-    {
-      CalculateState(false);
-      UpdateState();
-    }
-    UpdateWeights();
-    UpdatePrecision();
+    trainPass();
   }
 
   float finalEnergy = CalculateState();
@@ -348,13 +342,8 @@ std::vector<float> DiscriminativePCNetwork::Predict(const std::vector<float>& x,
       CalculateState(false);
       UpdateState();
     }
-    // With cross-entropy the terminal would drift toward probabilities; report the logits it settles to.
-    if (inferenceSteps > 0 && GetTerminalLayer()->GetCrossEntropy())
-    {
-      auto* below = layers[layers.size() - 2].get();
-      below->ComputeMuOnly();
-      backend->Copy(GetTerminalLayer()->GetBeliefs(), below->GetMu(), below->GetBatchSize() * below->GetOutputSize());
-    }
+    if (inferenceSteps > 0)
+      ReadOutLogits(layers, GetTerminalLayer(), *backend);
   };
 
   if (device == DeviceType::DEVICE_GPU)

@@ -1,5 +1,6 @@
 #pragma once
 #include <deepity/utils/DenormalGuard.h>
+#include <deepity/utils/LayerError.h>
 #include <deepity/utils/RandomizeDistribution.h>
 #include <deepity/backend/BackendT.h>
 #include <deepity/layers/SimplePCLayerT.h>
@@ -173,6 +174,8 @@ public:
       UpdateState();
     }
 
+    if (inferenceSteps > 0)
+      ReadOutLogits(layers, GetTerminalLayer(), *backend);
     SimplePCLayerT<T, AccumT>* terminal = GetTerminalLayer();
     const T* beliefs = terminal->GetBeliefs();
     size_t count = terminal->GetBatchSize() * terminal->GetInputSize();
@@ -216,13 +219,6 @@ public:
       UpdateState();
     }
 
-    // With cross-entropy the terminal would drift toward probabilities; report the logits it settles to.
-    if (inferenceSteps > 0 && GetTerminalLayer()->GetCrossEntropy())
-    {
-      auto* below = layers[layers.size() - 2].get();
-      below->ComputeMuOnly();
-      backend->Copy(GetTerminalLayer()->GetBeliefs(), below->GetMu(), below->GetBatchSize() * below->GetOutputSize());
-    }
     UpdateWeights();
 
     AccumT finalEnergy = CalculateState(computeEnergy);

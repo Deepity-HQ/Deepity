@@ -339,19 +339,24 @@ class FullPCN:
             changed = [k for k, v in baked.items() if self._flags.get(k) != v and (use_bpc or self._flags.get("use_bpc") or not k.startswith(("bpc_",)))]
             if changed:
                 raise ValueError(f"configure() cannot change {', '.join(changed)} on a built network: it is baked in at compile time. Build a new network.")
-            self.set_learning_rate(learning_rate)
-            self.set_feedback_rate(feedback_rate)
-            self.set_inference_rate(inference_rate)
-            for layer in self.layers:
-                layer.set_lambda(lmbda)
-            self._lambda = lmbda
-            self.set_optimizer(optimizer)
-            self.set_psi_optimizer(psi_optimizer)
-            self.set_use_ipc(use_ipc)
-            self.set_use_epc(use_epc)
-            self.set_use_momentum(use_momentum, momentum_beta)
-            self.set_use_cross_entropy(use_cross_entropy)
-            self.set_center_weights(center_weights)
+            new = dict(
+                learning_rate=learning_rate, feedback_rate=feedback_rate, inference_rate=inference_rate, lmbda=lmbda,
+                optimizer=optimizer, psi_optimizer=psi_optimizer, use_ipc=use_ipc, use_epc=use_epc,
+                use_momentum=use_momentum, momentum_beta=momentum_beta, use_cross_entropy=use_cross_entropy,
+                center_weights=center_weights,
+            )
+            old = dict(
+                learning_rate=self._learning_rate, feedback_rate=self._feedback_rate,
+                inference_rate=self._inference_rate, lmbda=self._lambda, optimizer=self._optimizer,
+                psi_optimizer=self._psi_optimizer, use_ipc=self._flags["use_ipc"], use_epc=self._flags["use_epc"],
+                use_momentum=self._flags["use_momentum"], momentum_beta=self._flags["momentum_beta"],
+                use_cross_entropy=self._flags["use_cross_entropy"], center_weights=self._flags["center_weights"],
+            )
+            try:
+                self._apply_settings(new)
+            except Exception:
+                self._apply_settings(old)  # a setting this build cannot take (e.g. ADAM on an SGD build): undo the rest
+                raise
             return self
         if use_bpc:
             if self.device != "cpu" or self.dtype not in ("float32", "float64"):
@@ -445,6 +450,26 @@ class FullPCN:
         """
         self._require_unconfigured("set_use_residual_connections")
         self._impl.set_use_residual_connections(enabled)
+
+    def invalidate_captured_graphs(self) -> None:
+        """Makes the next train_step()/predict() record their CUDA graphs again. The setters call it for you.
+        No-op on CPU."""
+        self._impl.invalidate_captured_graphs()
+
+    def _apply_settings(self, s: dict) -> None:
+        self.set_learning_rate(s["learning_rate"])
+        self.set_feedback_rate(s["feedback_rate"])
+        self.set_inference_rate(s["inference_rate"])
+        for layer in self.layers:
+            layer.set_lambda(s["lmbda"])
+        self._lambda = s["lmbda"]
+        self.set_optimizer(s["optimizer"])
+        self.set_psi_optimizer(s["psi_optimizer"])
+        self.set_use_ipc(s["use_ipc"])
+        self.set_use_epc(s["use_epc"])
+        self.set_use_momentum(s["use_momentum"], s["momentum_beta"])
+        self.set_use_cross_entropy(s["use_cross_entropy"])
+        self.set_center_weights(s["center_weights"])
 
     def set_use_ipc(self, enabled: bool) -> None:
         """Enable/disable incremental PC. Safe to call at any time."""
