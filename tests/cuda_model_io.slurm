@@ -37,5 +37,17 @@ uv run python build.py Release MKL --jobs 4 -DDEEPITY_USE_CUDNN=OFF || exit 1
 echo "=== C++ tests (includes the CUDA ones) ==="
 ctest --test-dir build/Release --output-on-failure
 
+status=0
+
 echo "=== GPU checkpoint test ==="
-uv run python tests/pyGpuCheckpointVerify.py
+uv run python tests/pyGpuCheckpointVerify.py || status=1
+
+# Optional: INSTALL_TORCH=1 sbatch tests/cuda_model_io.slurm adds torch so the CUDA-tensor check can run.
+if [ "${INSTALL_TORCH:-0}" = "1" ]; then
+  uv pip install torch || echo "torch did not install; the CUDA-tensor check will be skipped"
+fi
+
+echo "=== GPU beta checks (rate change after graph capture, torch CUDA tensors) ==="
+uv run --no-sync python tests/pyGpuBetaVerify.py || status=1
+
+exit $status

@@ -12,6 +12,15 @@ earlier history.
 
 ## [Unreleased]
 
+### Added
+
+- `tests/pyGpuBetaVerify.py`, run by `tests/cuda_model_io.slurm`: on a GPU it trains until the CUDA graph is recorded, then checks that a changed learning rate takes effect (rate 0 leaves the weights alone, restoring it trains again) on all seven wrapper classes, and that torch CUDA tensors give the same `predict` and `train_step` results as numpy on `FullPCN`. The torch part needs `INSTALL_TORCH=1 sbatch tests/cuda_model_io.slurm`. The script skips itself without a GPU, and `DEEPITY_TEST_DEVICE=cpu` runs its logic on the CPU.
+
+### Known limits
+
+- On CUDA, `Sum()` and the fused ops record a failed call and raise at the next `Synchronize()` or host copy, not at the call.
+- After a CUDA error caught mid-`train_step`, the output layer can stay clamped to the last targets. Build a new network before predicting again.
+
 ## [0.1.0a9] - 2026-12-17
 
 ### Added
