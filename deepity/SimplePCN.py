@@ -19,7 +19,7 @@ from ._backend import dy
 from ._serialization import ModelFileMixin
 from ._interop import InputArray, to_numpy
 from .layer import Layer, Linear, Activation
-from .utils import _fit_with_progress
+from .utils import _fit_with_progress, _resolve_steps
 
 
 class SimplePCN(ModelFileMixin, dy.SimplePCNetwork):
@@ -166,7 +166,8 @@ class SimplePCN(ModelFileMixin, dy.SimplePCNetwork):
         seed: Optional[int] = None,
         dist: str = "normal",
         center_weights: bool = False,
-    ) -> None:
+        use_cross_entropy: bool = False,
+    ) -> "SimplePCN":
         """
         Configure the network and build its backend layers.
 
@@ -179,7 +180,7 @@ class SimplePCN(ModelFileMixin, dy.SimplePCNetwork):
             State-inference rate used during settling.
 
         lmbda:
-            Precision/regularization parameter for PC layers.
+            Weight decay (L2 regularization) coefficient.
 
         optimizer:
             Optimizer to use: SGD, ADAM, or ADAMW.
@@ -196,7 +197,21 @@ class SimplePCN(ModelFileMixin, dy.SimplePCNetwork):
 
         center_weights:
             Re-center each layer's W rows after every weight update.
+
+        use_cross_entropy:
+            Use softmax cross-entropy error on the output layer instead of squared error. See
+            set_use_cross_entropy().
         """
+        if not self._configured and len(self.layers):  # a failed first attempt leaves its layers behind
+            raise RuntimeError("configure() failed part-way earlier. Build a new network.")
+        if self._configured:  # reconfigure: keep the layers and weights, apply the new settings
+            self.set_learning_rate(learning_rate)
+            self.set_inference_rate(inference_rate)
+            self.set_optimizer(optimizer)
+            self.set_lambda(lmbda)
+            self.set_center_weights(center_weights)
+            self.set_use_cross_entropy(use_cross_entropy)
+            return self
 
         self._learning_rate = learning_rate
         self._inference_rate = inference_rate
@@ -215,10 +230,12 @@ class SimplePCN(ModelFileMixin, dy.SimplePCNetwork):
 
         self._configured = True
         self.set_center_weights(center_weights)
+        self.set_use_cross_entropy(use_cross_entropy)
 
+        return self
 
     def _current_hyperparameters(self) -> dict:
-        return {"learning_rate": self._learning_rate, "inference_rate": self._inference_rate, "lmbda": self._lambda, "optimizer": self._optimizer, "center_weights": self._center_weights}
+        return {"learning_rate": self._learning_rate, "inference_rate": self._inference_rate, "lmbda": self._lambda, "optimizer": self._optimizer, "center_weights": self._center_weights, "use_cross_entropy": getattr(self, "_use_cross_entropy", False)}
 
     def _require_configured(self) -> None:
         if not self._configured:
@@ -226,6 +243,24 @@ class SimplePCN(ModelFileMixin, dy.SimplePCNetwork):
                 "The network must be configured before use. "
                 "Call net.configure(...) first."
             )
+
+    def set_lambda(self, lmbda: float) -> None:
+        """Set the weight-decay parameter on every layer."""
+        self._require_configured()
+
+        for layer in self.layers:
+            layer.set_lambda(lmbda)
+        self.invalidate_captured_graphs()
+
+        self._lambda = lmbda
+
+    def set_use_cross_entropy(self, enabled: bool) -> None:
+        """Use softmax cross-entropy error on the output layer: the error is target - softmax(output)
+        instead of target - output. Use it for classification. The layer's precision, if the class
+        has one, is held at 1 while it is on."""
+        self._require_configured()
+        super().set_use_cross_entropy(enabled)
+        self._use_cross_entropy = enabled
 
     def set_learning_rate(self, lr: float) -> None:
         """Set the learning rate on every layer."""
@@ -235,6 +270,7 @@ class SimplePCN(ModelFileMixin, dy.SimplePCNetwork):
 
         for layer in self.layers:
             layer.set_learning_rate(lr)
+        self.invalidate_captured_graphs()
 
     def set_inference_rate(self, ir: float) -> None:
         """Set the inference/settling rate on every layer."""
@@ -244,6 +280,7 @@ class SimplePCN(ModelFileMixin, dy.SimplePCNetwork):
 
         for layer in self.layers:
             layer.set_inference_rate(ir)
+        self.invalidate_captured_graphs()
 
     def set_optimizer(self, optimizer: str) -> None:
         """Set the optimizer used for the forward weights: SGD, ADAM, or ADAMW."""
@@ -274,23 +311,13 @@ class SimplePCN(ModelFileMixin, dy.SimplePCNetwork):
     ) -> float:
         """Run one training step on a single batch, settling for
         `steps` iterations before updating weights.
-        @return Total settling energy accumulated over `steps`."""
+        @return The energy of the last settling step, before the weight update."""
         self._require_configured()
 
-        self.reset_state()
-        self.clamp_input(to_numpy(X, np.float32))
-        self[-1].clamp_state(to_numpy(Y, np.float32))
+        if steps < 1:
+            raise ValueError(f"steps must be at least 1 to train, got {steps}.")
 
-        total_energy = 0.0
-
-        for _ in range(steps):
-            total_energy += self.calculate_state(True)
-            self.update_state()
-
-        self.update_weights()
-        self[-1].unclamp_state()
-
-        return total_energy
+        return super().train_step(to_numpy(X, np.float32).flatten(), to_numpy(Y, np.float32).flatten(), steps)
 
     def predict(
         self,
@@ -301,24 +328,20 @@ class SimplePCN(ModelFileMixin, dy.SimplePCNetwork):
         @return The terminal layer's beliefs."""
         self._require_configured()
 
-        self.reset_state()
-        self.clamp_input(to_numpy(X, np.float32).flatten())
-
-        for _ in range(steps):
-            self.calculate_state(False)
-            self.update_state()
-
-        return np.array(self[-1].beliefs)
+        return np.asarray(super().predict(to_numpy(X, np.float32).flatten(), steps))
 
     def fit(
         self,
         X: InputArray,
         Y: InputArray,
         epochs: int,
-        steps: int,
+        inference_steps: int = 1,
         initial_lr: Optional[float] = None,
         decay_rate: float = 1.0,
         shuffle: bool = True,
+        seed: Optional[int] = None,
+        verbose: bool = True,
+        steps: Optional[int] = None,
     ) -> "SimplePCN":
         """
         Run multi-epoch training with a live Rich progress display.
@@ -331,15 +354,18 @@ class SimplePCN(ModelFileMixin, dy.SimplePCNetwork):
         if initial_lr is None:
             initial_lr = self._learning_rate
 
+        inference_steps = _resolve_steps(inference_steps, steps)
         _fit_with_progress(
             self,
             to_numpy(X, np.float32),
             to_numpy(Y, np.float32),
             epochs,
-            steps,
+            inference_steps,
             initial_lr,
             decay_rate,
             shuffle,
+            seed,
+            verbose,
         )
 
         return self
@@ -356,6 +382,7 @@ class SimplePCN(ModelFileMixin, dy.SimplePCNetwork):
 
         for layer in self.layers:
             layer.set_mu_cache_threshold(threshold)
+        self.invalidate_captured_graphs()
 
     def fit_iavg(
         self,
@@ -382,6 +409,7 @@ class SimplePCN(ModelFileMixin, dy.SimplePCNetwork):
         Y = to_numpy(Y, np.float32)
         labels = to_numpy(labels, np.int32)
 
+        prior_lr = self._learning_rate  # restored below so the decay doesn't outlive the call
         if initial_lr is None:
             initial_lr = self._learning_rate
 
@@ -547,6 +575,8 @@ class SimplePCN(ModelFileMixin, dy.SimplePCNetwork):
                         f"{epoch_energy / n_batches:.4f}"
                     ),
                 )
+
+        self.set_learning_rate(prior_lr)
 
         console.print(
             "\n[bold green]✓ I_avg Training complete.[/bold green]\n"

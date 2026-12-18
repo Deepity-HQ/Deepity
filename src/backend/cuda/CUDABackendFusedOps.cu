@@ -92,7 +92,7 @@ float CUDABackend::ComputeErrorAndEnergy(float* e, const float* z, const float* 
 
   float sum_of_squares = 0.0f;
   cublasSdot(handle, n, e, 1, e, 1, &sum_of_squares);
-  cudaStreamSynchronize(stream);
+  CUDA_RECORD(cudaStreamSynchronize(stream));
 
   return 0.5f * sum_of_squares;
 }
@@ -209,7 +209,7 @@ float CUDABackend::ComputeSoftmaxCrossEntropyErrorAndEnergy(float* e, const floa
 
   float total_energy = 0.0f;
   cublasSasum(handle, (int)batchSize, rowEnergies, 1, &total_energy);
-  cudaStreamSynchronize(stream);
+  CUDA_RECORD(cudaStreamSynchronize(stream));
 
   return total_energy;
 }
@@ -324,7 +324,7 @@ float CUDABackend::ComputePrecisionWeightedErrorAndEnergy(float* e, const float*
   if (!e || !z || !mu || !p || n == 0)
     return 0.0f;
 
-  cudaMemsetAsync(scalarScratch, 0, sizeof(float), stream);
+  CUDA_RECORD(cudaMemsetAsync(scalarScratch, 0, sizeof(float), stream));
 
   constexpr int BLOCK_SIZE = 256;
   const int blocks = static_cast<int>((n + BLOCK_SIZE - 1) / BLOCK_SIZE);
@@ -333,8 +333,9 @@ float CUDABackend::ComputePrecisionWeightedErrorAndEnergy(float* e, const float*
   CHECK_CUDA_LAUNCH();
 
   float total = 0.0f;
-  cudaMemcpyAsync(&total, scalarScratch, sizeof(float), cudaMemcpyDeviceToHost, stream);
-  cudaStreamSynchronize(stream);
+  CUDA_RECORD(
+      cudaMemcpyAsync(&total, scalarScratch, sizeof(float), cudaMemcpyDeviceToHost, stream));
+  CUDA_RECORD(cudaStreamSynchronize(stream));
 
   return total;
 }
@@ -367,7 +368,7 @@ float CUDABackend::Sum(const float* buf, size_t n) noexcept
   if (!buf || n == 0)
     return 0.0f;
 
-  cudaMemsetAsync(scalarScratch, 0, sizeof(float), stream);
+  CUDA_RECORD(cudaMemsetAsync(scalarScratch, 0, sizeof(float), stream));
 
   constexpr int BLOCK_SIZE = 256;
   const int blocks = static_cast<int>((n + BLOCK_SIZE - 1) / BLOCK_SIZE);
@@ -378,8 +379,9 @@ float CUDABackend::Sum(const float* buf, size_t n) noexcept
   // see this method's own IComputeBackend doc: never call from inside a
   // captured graph region.
   float total = 0.0f;
-  cudaMemcpyAsync(&total, scalarScratch, sizeof(float), cudaMemcpyDeviceToHost, stream);
-  cudaStreamSynchronize(stream);
+  CUDA_RECORD(
+      cudaMemcpyAsync(&total, scalarScratch, sizeof(float), cudaMemcpyDeviceToHost, stream));
+  CUDA_RECORD(cudaStreamSynchronize(stream));
 
   return total;
 }

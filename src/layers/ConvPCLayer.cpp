@@ -2,8 +2,10 @@
 #include <deepity/backend/CPUBackend.h>
 #include <deepity/layers/ConvPCLayer.h>
 #include <deepity/utils/LayerBindHelpers.h>
+#include <deepity/utils/LayerError.h>
 #include <deepity/utils/Optimize.h>
 #include <deepity/utils/RandomizeDistribution.h>
+#include <utility>
 
 namespace Deep
 {
@@ -66,6 +68,8 @@ size_t ConvPCLayer::GetRequiredFloats() const noexcept
 
   total += pad16(ownStateSize) * 3; // z, e, dz_dt
   total += pad16(ownSize) * 2;      // p, log_p
+  if (outChannels == 0)
+    total += pad16(batchSize); // rowEnergies
 
   if (outChannels > 0)
   {
@@ -126,6 +130,11 @@ template <typename ArenaT> void ConvPCLayer::BindMemory(ArenaT& arena)
   z = arena.AllocateFloats(ownStateSize);
   e = arena.AllocateFloats(ownStateSize);
   dz_dt = arena.AllocateFloats(ownStateSize);
+  if (outChannels == 0)
+  {
+    rowEnergies = arena.AllocateFloats(batchSize);
+    ArenaZero<ArenaT>(backend.get(), rowEnergies, batchSize);
+  }
   p = arena.AllocateFloats(ownSize);
   log_p = arena.AllocateFloats(ownSize);
 
@@ -195,6 +204,7 @@ template <typename ArenaT> void ConvPCLayer::BindMemory(ArenaT& arena)
 
 void ConvPCLayer::RandomizeWeights(std::mt19937& seedGenerator, const char* distribution) noexcept
 {
+  muFresh = false;
   if (outChannels == 0)
     return;
 
@@ -228,19 +238,22 @@ float ConvPCLayer::CalculateState(bool needEnergy) noexcept
     float totalEnergy = 0.0f;
     if (needEnergy)
       totalEnergy = -0.5f * (float)batchSize * backend->Sum(log_p, ownSize);
-    if (outChannels > 0)
+    if (outChannels > 0 && !std::exchange(muFresh, false))
       ComputeMuOnly();
     return totalEnergy;
   }
 
   float totalEnergy = 0.0f;
-  if (needEnergy)
+  if (useCrossEntropy)
+    totalEnergy = ComputeLayerError(*backend, true, needEnergy, e, z, layerBelow->mu, (size_t)batchSize,
+                                    ownSize, rowEnergies);
+  else if (needEnergy)
     totalEnergy = backend->ComputePrecisionWeightedErrorAndEnergy(
         e, z, layerBelow->mu, p, batchSize, ownSize);
   else
     backend->ComputePrecisionWeightedError(e, z, layerBelow->mu, p, batchSize, ownSize);
 
-  if (outChannels > 0)
+  if (outChannels > 0 && !std::exchange(muFresh, false))
     ComputeMuOnly();
 
   return totalEnergy;
@@ -336,6 +349,7 @@ void ConvPCLayer::ComputeMuOnly() noexcept
 
 void ConvPCLayer::UpdateState() noexcept
 {
+  muFresh = false;
   size_t ownSize = (size_t)inChannels * inHeight * inWidth;
   size_t ownStateSize = (size_t)batchSize * ownSize;
   size_t colCols = (outChannels > 0) ? (size_t)outHeight * outWidth : 0;
@@ -427,6 +441,7 @@ void ConvPCLayer::UpdateState() noexcept
 
 void ConvPCLayer::UpdateWeights() noexcept
 {
+  muFresh = false;
   if (layerAbove == nullptr || outChannels == 0)
     return;
 
@@ -611,9 +626,19 @@ void ConvPCLayer::UpdateWeights() noexcept
   }
 }
 
+void ConvPCLayer::SetCrossEntropy(bool enabled) noexcept
+{
+  useCrossEntropy = enabled;
+  if (!enabled || p == nullptr)
+    return;
+  const size_t ownSize = (size_t)inChannels * inHeight * inWidth;
+  backend->Fill(p, ownSize, 1.0f);
+  backend->Zero(log_p, ownSize);
+}
+
 void ConvPCLayer::UpdatePrecision() noexcept
 {
-  if (layerBelow == nullptr)
+  if (layerBelow == nullptr || useCrossEntropy)
     return;
 
   size_t ownSize = (size_t)inChannels * inHeight * inWidth;
@@ -639,6 +664,7 @@ void ConvPCLayer::PrepareConvWorkspace() noexcept
 
 void ConvPCLayer::ResetState() noexcept
 {
+  muFresh = false;
   size_t ownStateSize = (size_t)batchSize * inChannels * inHeight * inWidth;
   backend->Zero(z, ownStateSize);
 }
@@ -650,6 +676,7 @@ void ConvPCLayer::ClampState(const std::vector<float>& inputData) noexcept
   backend->CopyFromHost(z, inputData.data(), copyFloats);
   isClamped = true;
   muCacheValid = false;
+  muFresh = false;
 }
 
 void ConvPCLayer::UnclampState() noexcept
@@ -657,7 +684,7 @@ void ConvPCLayer::UnclampState() noexcept
   isClamped = false;
 }
 
-void ConvPCLayer::ResyncLogPrecision() noexcept
+void ConvPCLayer::ResyncLogPrecision()
 {
   // Cold path (checkpoint load only), a host round-trip keeps
   // this correct regardless of backend/device rather than adding a

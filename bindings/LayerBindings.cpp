@@ -104,7 +104,15 @@ nb::ndarray<nb::numpy, const T> CopyFromBackend(LayerT& self, const T* data,
     count *= d;
 
   T* hostBuf = new T[count];
-  self.GetBackend()->CopyToHost(hostBuf, data, count);
+  try
+  {
+    self.GetBackend()->CopyToHost(hostBuf, data, count);
+  }
+  catch (...)
+  {
+    delete[] hostBuf;
+    throw;
+  }
 
   nb::capsule owner(hostBuf, [](void* p) noexcept { delete[] static_cast<T*>(p); });
   return nb::ndarray<nb::numpy, const T>(hostBuf, shape, owner);
@@ -152,7 +160,7 @@ void BindCommonPCLayer(nb::class_<LayerT, Deep::Layer>& cls, const char* classNa
            nb::arg("distribution") = "normal",
            "Randomizes this layer's weights (and biases) in place. `seed` gives "
            "a reproducible run (None uses a nondeterministic seed); `distribution` "
-           "is \"normal\" or \"uniform\".")
+           "is \"normal\", \"normal(mean,std)\" or \"uniform(min,max)\"; anything else raises ValueError.")
       .def("set_layer_above", &LayerT::SetLayerAbove, nb::rv_policy::reference,
            "Sets the layer immediately above this one in the network; may be "
            "None for a terminal layer.")
@@ -304,7 +312,7 @@ void BindFullPCLayerT(nb::module_& m, const char* className)
            nb::arg("distribution") = "normal",
            "Randomizes this layer's weights (and biases) in place. `seed` gives "
            "a reproducible run (None uses a nondeterministic seed); `distribution` "
-           "is \"normal\" or \"uniform\".")
+           "is \"normal\", \"normal(mean,std)\" or \"uniform(min,max)\"; anything else raises ValueError.")
       .def("set_layer_above", &LayerT::SetLayerAbove, nb::rv_policy::reference,
            "Sets the layer immediately above this one in the network; may be "
            "None for a terminal layer.")
@@ -329,12 +337,7 @@ void BindFullPCLayerT(nb::module_& m, const char* className)
           "set_optimizer",
           [](LayerT& self, const std::string& opt)
           {
-            if (opt == "ADAM")
-              self.SetOptimizer(Deep::OptimizerType::ADAM);
-            else if (opt == "ADAMW")
-              self.SetOptimizer(Deep::OptimizerType::ADAMW);
-            else
-              self.SetOptimizer(Deep::OptimizerType::SGD);
+            self.SetOptimizer(ParseOptimizer(opt));
           },
           nb::arg("optimizer"),
           "Sets the optimizer used for the forward weights W: \"SGD\", \"ADAM\", or \"ADAMW\".")
@@ -342,12 +345,7 @@ void BindFullPCLayerT(nb::module_& m, const char* className)
           "set_psi_optimizer",
           [](LayerT& self, const std::string& opt)
           {
-            if (opt == "ADAM")
-              self.SetPsiOptimizer(Deep::OptimizerType::ADAM);
-            else if (opt == "ADAMW")
-              self.SetPsiOptimizer(Deep::OptimizerType::ADAMW);
-            else
-              self.SetPsiOptimizer(Deep::OptimizerType::SGD);
+            self.SetPsiOptimizer(ParseOptimizer(opt));
           },
           nb::arg("optimizer"),
           "Sets the optimizer used for the feedback weights Psi: \"SGD\", \"ADAM\", or \"ADAMW\".")
@@ -698,12 +696,7 @@ void bind_layers(nb::module_& m)
           "set_psi_optimizer",
           [](Deep::DirectKPPCLayer& self, const std::string& opt)
           {
-            if (opt == "ADAM")
-              self.SetPsiOptimizer(Deep::OptimizerType::ADAM);
-            else if (opt == "ADAMW")
-              self.SetPsiOptimizer(Deep::OptimizerType::ADAMW);
-            else
-              self.SetPsiOptimizer(Deep::OptimizerType::SGD);
+            self.SetPsiOptimizer(ParseOptimizer(opt));
           },
           nb::arg("optimizer"),
           "Sets the optimizer used for the feedback weights Psi: \"SGD\", \"ADAM\", or \"ADAMW\".")
@@ -711,12 +704,7 @@ void bind_layers(nb::module_& m)
           "set_optimizer",
           [](Deep::DirectKPPCLayer& self, const std::string& opt)
           {
-            if (opt == "ADAM")
-              self.SetOptimizer(Deep::OptimizerType::ADAM);
-            else if (opt == "ADAMW")
-              self.SetOptimizer(Deep::OptimizerType::ADAMW);
-            else
-              self.SetOptimizer(Deep::OptimizerType::SGD);
+            self.SetOptimizer(ParseOptimizer(opt));
           },
           nb::arg("optimizer"),
           "Sets the optimizer used for the forward weights W: \"SGD\", \"ADAM\", or \"ADAMW\".")
@@ -805,12 +793,7 @@ void bind_layers(nb::module_& m)
           "set_psi_optimizer",
           [](Deep::FullPCLayer& self, const std::string& opt)
           {
-            if (opt == "ADAM")
-              self.SetPsiOptimizer(Deep::OptimizerType::ADAM);
-            else if (opt == "ADAMW")
-              self.SetPsiOptimizer(Deep::OptimizerType::ADAMW);
-            else
-              self.SetPsiOptimizer(Deep::OptimizerType::SGD);
+            self.SetPsiOptimizer(ParseOptimizer(opt));
           },
           nb::arg("optimizer"),
           "Sets the optimizer used for the feedback weights Psi: \"SGD\", \"ADAM\", or \"ADAMW\".")
@@ -818,12 +801,7 @@ void bind_layers(nb::module_& m)
           "set_optimizer",
           [](Deep::FullPCLayer& self, const std::string& opt)
           {
-            if (opt == "ADAM")
-              self.SetOptimizer(Deep::OptimizerType::ADAM);
-            else if (opt == "ADAMW")
-              self.SetOptimizer(Deep::OptimizerType::ADAMW);
-            else
-              self.SetOptimizer(Deep::OptimizerType::SGD);
+            self.SetOptimizer(ParseOptimizer(opt));
           },
           nb::arg("optimizer"),
           "Sets the optimizer used for the forward weights W: \"SGD\", \"ADAM\", or \"ADAMW\".")
@@ -978,7 +956,7 @@ void bind_layers(nb::module_& m)
           nb::arg("distribution") = "normal",
           "Randomizes this layer's weights (and biases) in place. `seed` gives "
           "a reproducible run (None uses a nondeterministic seed); `distribution` "
-          "is \"normal\" or \"uniform\".")
+          "is \"normal\", \"normal(mean,std)\" or \"uniform(min,max)\"; anything else raises ValueError.")
       .def("set_layer_above", &Deep::FullConvPCLayer::SetLayerAbove, nb::rv_policy::reference,
            "Sets the layer immediately above this one in the network; may be "
            "None for a terminal layer.")
@@ -1192,7 +1170,7 @@ void bind_layers(nb::module_& m)
           nb::arg("distribution") = "normal",
           "Randomizes this layer's weights (and biases) in place. `seed` gives "
           "a reproducible run (None uses a nondeterministic seed); `distribution` "
-          "is \"normal\" or \"uniform\".")
+          "is \"normal\", \"normal(mean,std)\" or \"uniform(min,max)\"; anything else raises ValueError.")
       .def("set_layer_above", &Deep::ConvPCLayer::SetLayerAbove, nb::rv_policy::reference,
            "Sets the layer immediately above this one in the network; may be "
            "None for a terminal layer.")
@@ -1369,12 +1347,7 @@ void bind_layers(nb::module_& m)
           "set_optimizer",
           [](Deep::SimpleConvPCLayer& self, const std::string& opt)
           {
-            if (opt == "ADAM")
-              self.SetOptimizer(Deep::OptimizerType::ADAM);
-            else if (opt == "ADAMW")
-              self.SetOptimizer(Deep::OptimizerType::ADAMW);
-            else
-              self.SetOptimizer(Deep::OptimizerType::SGD);
+            self.SetOptimizer(ParseOptimizer(opt));
           },
           nb::arg("optimizer"),
           "Sets the optimizer used for weight updates: \"SGD\", \"ADAM\", or \"ADAMW\".")
@@ -1393,7 +1366,7 @@ void bind_layers(nb::module_& m)
           nb::arg("distribution") = "normal",
           "Randomizes this layer's weights (and biases) in place. `seed` gives "
           "a reproducible run (None uses a nondeterministic seed); `distribution` "
-          "is \"normal\" or \"uniform\".")
+          "is \"normal\", \"normal(mean,std)\" or \"uniform(min,max)\"; anything else raises ValueError.")
       .def(
           "clamp_state",
           [](Deep::SimpleConvPCLayer& self, FloatArray input)

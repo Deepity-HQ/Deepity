@@ -44,8 +44,9 @@ public:
   /// e.g. before reading it back on the host.
   virtual void ReplayGraph(size_t slot = 0) noexcept = 0;
   /// @brief Blocks until all previously enqueued work on this backend has
-  /// completed.
-  virtual void Synchronize() noexcept = 0;
+  /// completed. Throws std::runtime_error if the device reported an error since the last
+  /// throw (CUDABackend records the first one and raises it here and in the host copies).
+  virtual void Synchronize() = 0;
 
   // Memory
 
@@ -74,7 +75,7 @@ public:
   virtual void CopyFromHost(T* deviceDst, const T* hostSrc, size_t numElements) noexcept = 0;
   /// @brief Copies `numElements` elements of T from a device buffer into a
   /// host buffer.
-  virtual void CopyToHost(T* hostDst, const T* deviceSrc, size_t numElements) noexcept = 0;
+  virtual void CopyToHost(T* hostDst, const T* deviceSrc, size_t numElements) = 0;
   /// @brief Fills `n` elements with samples from a normal distribution.
   /// @param buf Buffer to fill.
   /// @param n Number of elements to fill.
@@ -490,13 +491,13 @@ public:
 
   /// @brief Reads a counter (as used by IncrementCounter()) into host memory. Waits for queued
   /// work first. Host-resident backends just read it.
-  virtual void CopyCounterToHost(int* hostDst, const int* counter) noexcept
+  virtual void CopyCounterToHost(int* hostDst, const int* counter)
   {
     Synchronize();
     *hostDst = *counter;
   }
   /// @brief Overwrites a counter from host memory; the reverse of CopyCounterToHost().
-  virtual void CopyCounterFromHost(int* counter, const int* hostSrc) noexcept
+  virtual void CopyCounterFromHost(int* counter, const int* hostSrc)
   {
     Synchronize();
     *counter = *hostSrc;

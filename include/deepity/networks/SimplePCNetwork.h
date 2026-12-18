@@ -35,6 +35,16 @@ namespace Deep
 class SimplePCNetwork
 {
 public:
+  /// @brief Makes the next TrainStep()/Predict() record their CUDA graphs again. Rates, lambda and
+  /// the optimizer are baked into captured kernels, so call this after changing any of them.
+  /// No-op on CPU.
+  void InvalidateCapturedGraphs() noexcept
+  {
+    graphCaptured = false;
+    predictGraphCaptured = false;
+    plainPredictGraphCaptured = false;
+  }
+
   /// @brief Constructs an empty network with a predetermined batch size.
   /// @param batchSize Batch size
   /// @param device Which device this network's layers should run
@@ -110,6 +120,17 @@ public:
 
   // NOTE: no UpdatePrecision(), precision doesn't exist in this class.
 
+  /// @brief Uses softmax cross-entropy error on the terminal layer only: its error becomes
+  /// z - softmax(mu below) instead of z - mu. Off by default. The energy then is a log-loss, not
+  /// comparable with the squared-error energy.
+  void SetUseCrossEntropy(bool enabled) noexcept
+  {
+    graphCaptured = false;
+    predictGraphCaptured = false;
+    plainPredictGraphCaptured = false;
+    GetTerminalLayer()->SetCrossEntropy(enabled);
+  }
+
   /// @brief Returns the network's terminal (final) layer.
   /// @return Pointer to the last layer added via AddLayer().
   SimplePCLayer* GetTerminalLayer() noexcept
@@ -148,6 +169,7 @@ public:
   /// @param o The optimizer type to apply.
   void SetOptimizer(OptimizerType o) noexcept
   {
+    InvalidateCapturedGraphs();
     for (auto& layer : layers)
       layer->SetOptimizer(o);
   }
@@ -156,7 +178,7 @@ public:
   /// @param x The batched input data
   /// @param y The batched target data
   /// @param inferenceSteps The number of relaxation iterations
-  /// @return The final energy state of the network before weight updates
+  /// @return The energy of the last settling step (0 if inferenceSteps is 0), before weight updates
   float TrainStep(const std::vector<float>& x, const std::vector<float>& y, int inferenceSteps);
 
   /// @brief Runs a forward prediction pass (clamp, settle, read)

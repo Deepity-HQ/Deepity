@@ -78,6 +78,11 @@ public:
   void RandomizeWeights(std::mt19937& rng, const char* distribution = "normal");
   /// @brief Resets each layer's state without touching learned weights.
   void ResetState() noexcept;
+  /// @brief Prepares for a new batch. Clamping and ProjectForward() overwrite every belief before
+  /// it is read, so only momentum needs zeroing; ePC also reads the previous errors, so it gets
+  /// the full ResetState(). With no settling steps nothing recomputes the hidden errors, so that
+  /// case resets them too.
+  void BeginBatch(int inferenceSteps) noexcept;
   /// @brief Clamps the input to the first layer.
   /// @param input Reference to the input vector.
   void Clamp(const std::vector<float>& input);
@@ -124,26 +129,32 @@ public:
   }
 
   /// @brief Sets the weight optimizer (W) on every layer.
-  void SetOptimizer(OptimizerType o) noexcept
+  /// @throws std::logic_error if Adam/AdamW is requested after an SGD Compile().
+  void SetOptimizer(OptimizerType o)
   {
+    InvalidateCapturedGraphs();
     for (auto& layer : layers)
       layer->SetOptimizer(o);
   }
   /// @brief Sets the feedback-weight optimizer (Psi) on every layer.
-  void SetPsiOptimizer(OptimizerType o) noexcept
+  /// @throws std::logic_error if Adam/AdamW is requested after an SGD Compile().
+  void SetPsiOptimizer(OptimizerType o)
   {
+    InvalidateCapturedGraphs();
     for (auto& layer : layers)
       layer->SetPsiOptimizer(o);
   }
   /// @brief Sets the learning rate (W) on every layer.
   void SetLearningRate(float lr) noexcept
   {
+    InvalidateCapturedGraphs();
     for (auto& layer : layers)
       layer->SetLearningRate(lr);
   }
   /// @brief Sets the feedback rate (Psi) on every layer.
   void SetFeedbackRate(float fl) noexcept
   {
+    InvalidateCapturedGraphs();
     for (auto& layer : layers)
       layer->SetFeedbackRate(fl);
   }
@@ -197,8 +208,9 @@ public:
   float TrainStepDevice(const float* xDevice, size_t xN, const float* yDevice, size_t yN,
                         int inferenceSteps = 1);
 
-  /// @brief Forward prediction: clamp input, settle with no DFA
-  /// perturbation and no target clamped, read the terminal's beliefs.
+  /// @brief Forward prediction: clamp input, no target clamped, read the terminal's beliefs.
+  /// The forward projection leaves every error at zero, so `inferenceSteps` has no effect here
+  /// and prediction is one forward pass.
   std::vector<float> Predict(const std::vector<float>& x, int inferenceSteps);
   /// @brief Same as Predict(), but xDevice is already a pointer on this
   /// network's own backend device. For GPU interop only -- see
@@ -224,8 +236,9 @@ public:
   }
 
   /// @brief Enables momentum (inertial) settling on every layer. Off
-  /// by default.
-  void SetUseMomentum(bool enabled, float beta = 0.9f) noexcept
+  /// by default. Must be on before Compile() to be turned on later.
+  /// @throws std::logic_error if enabled after a Compile() that had it off.
+  void SetUseMomentum(bool enabled, float beta = 0.9f)
   {
     for (auto& layer : layers)
       layer->SetMomentum(enabled, beta);
@@ -236,6 +249,7 @@ public:
   /// only. Off by default.
   void SetUseCrossEntropy(bool enabled) noexcept
   {
+    InvalidateCapturedGraphs();
     GetTerminalLayer()->SetCrossEntropy(enabled);
     InvalidateCapturedGraphs();
   }
@@ -248,23 +262,26 @@ public:
   /// affects hidden layers. Off by default.
   /// @see Goemaere et al., "ePC: Fast and Deep Predictive Coding in
   /// Digital Simulation", https://arxiv.org/abs/2505.20137
-  void SetUseEPC(bool enabled) noexcept
+  /// @throws std::logic_error if enabled after a Compile() that had it off.
+  void SetUseEPC(bool enabled)
   {
-    useEPC = enabled;
     for (size_t i = 1; i + 1 < layers.size(); ++i)
-      layers[i]->SetUseEPC(enabled);
+      layers[i]->SetUseEPC(enabled); // throws first if ePC was trimmed away at Compile()
+    useEPC = enabled;
     InvalidateCapturedGraphs();
   }
 
-private:
+public:
   /// @brief Forces TrainStep()/Predict() to recapture their CUDA graphs
   /// on their next call. Call after any toggle that changes behavior
-  /// inside the captured region. No-op on CPU.
+  /// inside the captured region, or any rate or optimizer change. No-op on CPU.
   void InvalidateCapturedGraphs() noexcept
   {
     graphCaptured = false;
     predictGraphCaptured = false;
   }
+
+private:
   /// @brief TrainStep()/TrainStepDevice()'s shared body, run after
   /// whichever Clamp variant the caller used: the settle loop, graph
   /// capture/replay, weight update, and final energy readout.

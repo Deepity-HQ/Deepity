@@ -134,6 +134,7 @@ bool CUDABackend::EndGraphCapture(size_t slot) noexcept
   if (err != cudaSuccess)
   {
     std::cerr << "cudaStreamEndCapture failed: " << cudaGetErrorString(err) << "\n";
+    cudaerr::Clear();
     return false;
   }
 
@@ -155,6 +156,7 @@ bool CUDABackend::EndGraphCapture(size_t slot) noexcept
     std::cerr << "cudaGraphInstantiate failed: " << cudaGetErrorString(err) << "\n";
     cudaGraphDestroy(s.graph);
     s.graph = nullptr;
+    cudaerr::Clear();
     return false;
   }
 
@@ -170,16 +172,13 @@ void CUDABackend::ReplayGraph(size_t slot) noexcept
               << "into that slot.\n";
     return;
   }
-  cudaError_t err = cudaGraphLaunch(graphSlots[slot].graphExec, stream);
-  if (err != cudaSuccess)
-    std::cerr << "cudaGraphLaunch failed: " << cudaGetErrorString(err) << "\n";
+  CUDA_RECORD(cudaGraphLaunch(graphSlots[slot].graphExec, stream));
 }
 
-void CUDABackend::Synchronize() noexcept
+void CUDABackend::Synchronize()
 {
-  cudaError_t err = cudaStreamSynchronize(stream);
-  if (err != cudaSuccess)
-    std::cerr << "cudaStreamSynchronize failed: " << cudaGetErrorString(err) << "\n";
+  CUDA_RECORD(cudaStreamSynchronize(stream));
+  cudaerr::ThrowIfSet();
 }
 
 std::uintptr_t CUDABackend::GetStreamHandle() const noexcept
@@ -207,13 +206,13 @@ void CUDABackend::Free(float* ptr) noexcept
 void CUDABackend::Zero(float* ptr, size_t numFloats) noexcept
 {
   if (ptr && numFloats > 0)
-    cudaMemsetAsync(ptr, 0, numFloats * sizeof(float), stream);
+    CUDA_RECORD(cudaMemsetAsync(ptr, 0, numFloats * sizeof(float), stream));
 }
 
 void CUDABackend::Copy(float* dst, const float* src, size_t numFloats) noexcept
 {
   if (dst && src && numFloats > 0)
-    cudaMemcpyAsync(dst, src, numFloats * sizeof(float), cudaMemcpyDefault, stream);
+    CUDA_RECORD(cudaMemcpyAsync(dst, src, numFloats * sizeof(float), cudaMemcpyDefault, stream));
 }
 
 void CUDABackend::Copy2D(float* dst, size_t dstStride, const float* src, size_t srcStride,
@@ -221,36 +220,39 @@ void CUDABackend::Copy2D(float* dst, size_t dstStride, const float* src, size_t 
 {
   if (!dst || !src || rows == 0 || cols == 0)
     return;
-  cudaMemcpy2DAsync(dst, dstStride * sizeof(float), src, srcStride * sizeof(float),
-                    cols * sizeof(float), rows, cudaMemcpyDefault, stream);
+  CUDA_RECORD(cudaMemcpy2DAsync(dst, dstStride * sizeof(float), src, srcStride * sizeof(float),
+                                cols * sizeof(float), rows, cudaMemcpyDefault, stream));
 }
 
 void CUDABackend::CopyFromHost(float* deviceDst, const float* hostSrc, size_t numFloats) noexcept
 {
   if (deviceDst && hostSrc && numFloats > 0)
-    cudaMemcpy(deviceDst, hostSrc, numFloats * sizeof(float), cudaMemcpyHostToDevice);
+    CUDA_RECORD(cudaMemcpy(deviceDst, hostSrc, numFloats * sizeof(float), cudaMemcpyHostToDevice));
 }
 
-void CUDABackend::CopyToHost(float* hostDst, const float* deviceSrc, size_t numFloats) noexcept
+void CUDABackend::CopyToHost(float* hostDst, const float* deviceSrc, size_t numFloats)
 {
   if (hostDst && deviceSrc && numFloats > 0)
-    cudaMemcpy(hostDst, deviceSrc, numFloats * sizeof(float), cudaMemcpyDeviceToHost);
+    CUDA_RECORD(cudaMemcpy(hostDst, deviceSrc, numFloats * sizeof(float), cudaMemcpyDeviceToHost));
+  cudaerr::ThrowIfSet();
 }
 
-void CUDABackend::CopyCounterToHost(int* hostDst, const int* counter) noexcept
+void CUDABackend::CopyCounterToHost(int* hostDst, const int* counter)
 {
   if (!hostDst || !counter)
     return;
-  cudaStreamSynchronize(stream);
-  cudaMemcpy(hostDst, counter, sizeof(int), cudaMemcpyDeviceToHost);
+  CUDA_RECORD(cudaStreamSynchronize(stream));
+  CUDA_RECORD(cudaMemcpy(hostDst, counter, sizeof(int), cudaMemcpyDeviceToHost));
+  cudaerr::ThrowIfSet();
 }
 
-void CUDABackend::CopyCounterFromHost(int* counter, const int* hostSrc) noexcept
+void CUDABackend::CopyCounterFromHost(int* counter, const int* hostSrc)
 {
   if (!counter || !hostSrc)
     return;
-  cudaStreamSynchronize(stream);
-  cudaMemcpy(counter, hostSrc, sizeof(int), cudaMemcpyHostToDevice);
+  CUDA_RECORD(cudaStreamSynchronize(stream));
+  CUDA_RECORD(cudaMemcpy(counter, hostSrc, sizeof(int), cudaMemcpyHostToDevice));
+  cudaerr::ThrowIfSet();
 }
 
 __global__ void normal_generation(curandState* state, float* random_numbers, size_t n, float mean,
@@ -312,7 +314,7 @@ void CUDABackend::RandomizeNormalForceHostPath(float* buf, size_t n, float mean,
 
   std::vector<float> hostBuf(n);
   HostRandomizeNormal(hostBuf.data(), n, mean, stddev, seed);
-  cudaMemcpy(buf, hostBuf.data(), n * sizeof(float), cudaMemcpyHostToDevice);
+  CUDA_RECORD(cudaMemcpy(buf, hostBuf.data(), n * sizeof(float), cudaMemcpyHostToDevice));
 }
 
 void CUDABackend::RandomizeNormalForceGPUPath(float* buf, size_t n, float mean, float stddev,
@@ -322,14 +324,14 @@ void CUDABackend::RandomizeNormalForceGPUPath(float* buf, size_t n, float mean, 
     return;
 
   curandState* state = nullptr;
-  if (cudaMalloc(&state, n * sizeof(curandState)) != cudaSuccess)
+  if (CUDA_RECORD(cudaMalloc(&state, n * sizeof(curandState))) != cudaSuccess)
     return;
 
   constexpr int BLOCK_SIZE = 256;
   const int blocks = static_cast<int>((n + BLOCK_SIZE - 1) / BLOCK_SIZE);
   normal_generation<<<blocks, BLOCK_SIZE, 0, stream>>>(state, buf, n, mean, stddev, seed);
   CHECK_CUDA_LAUNCH();
-  cudaStreamSynchronize(stream);
+  CUDA_RECORD(cudaStreamSynchronize(stream));
   cudaFree(state);
 }
 
@@ -350,7 +352,7 @@ void CUDABackend::RandomizeUniformForceHostPath(float* buf, size_t n, float min,
 
   std::vector<float> hostBuf(n);
   HostRandomizeUniform(hostBuf.data(), n, min, max, seed);
-  cudaMemcpy(buf, hostBuf.data(), n * sizeof(float), cudaMemcpyHostToDevice);
+  CUDA_RECORD(cudaMemcpy(buf, hostBuf.data(), n * sizeof(float), cudaMemcpyHostToDevice));
 }
 
 void CUDABackend::RandomizeUniformForceGPUPath(float* buf, size_t n, float min, float max,
@@ -360,14 +362,14 @@ void CUDABackend::RandomizeUniformForceGPUPath(float* buf, size_t n, float min, 
     return;
 
   curandState* state = nullptr;
-  if (cudaMalloc(&state, n * sizeof(curandState)) != cudaSuccess)
+  if (CUDA_RECORD(cudaMalloc(&state, n * sizeof(curandState))) != cudaSuccess)
     return;
 
   constexpr int BLOCK_SIZE = 256;
   const int blocks = static_cast<int>((n + BLOCK_SIZE - 1) / BLOCK_SIZE);
   uniform_generation<<<blocks, BLOCK_SIZE, 0, stream>>>(state, buf, n, min, max - min, seed);
   CHECK_CUDA_LAUNCH();
-  cudaStreamSynchronize(stream);
+  CUDA_RECORD(cudaStreamSynchronize(stream));
   cudaFree(state);
 }
 
@@ -393,7 +395,7 @@ void CUDABackend::PrepareForBatchSize(size_t batchSize) noexcept
   {
     if (onesVector)
       cudaFree(onesVector);
-    cudaMalloc(&onesVector, batchSize * sizeof(float));
+    CUDA_RECORD(cudaMalloc(&onesVector, batchSize * sizeof(float)));
     onesCapacity = batchSize;
   }
   constexpr int BLOCK_SIZE = 256;

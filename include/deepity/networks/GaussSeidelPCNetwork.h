@@ -32,6 +32,16 @@ namespace Deep
 class GaussSeidelPCNetwork
 {
 public:
+  /// @brief Makes the next TrainStep()/Predict() record their CUDA graphs again. Rates, lambda and
+  /// the optimizer are baked into captured kernels, so call this after changing any of them.
+  /// No-op on CPU.
+  void InvalidateCapturedGraphs() noexcept
+  {
+    graphCaptured = false;
+    graphCapturedWithProjection = false;
+    predictGraphCaptured = false;
+  }
+
   /// @brief Constructs an empty network with a predetermined batch size.
   /// @param batchSize Batch size
   /// @param device Which device this network's layers run on.
@@ -75,6 +85,7 @@ public:
   /// to call any time before Compile().
   void SetOptimizer(OptimizerType opt) noexcept
   {
+    InvalidateCapturedGraphs();
     for (auto& layer : layers)
       layer->SetOptimizer(opt);
   }
@@ -128,8 +139,20 @@ public:
   /// @param lr The new learning rate.
   void SetLearningRate(float lr) noexcept
   {
+    InvalidateCapturedGraphs();
     for (auto& layer : layers)
       layer->SetLearningRate(lr);
+  }
+
+  /// @brief Uses softmax cross-entropy error on the terminal layer only: its error becomes
+  /// z - softmax(mu below) instead of z - mu. Off by default. The energy then is a log-loss, not
+  /// comparable with the squared-error energy.
+  void SetUseCrossEntropy(bool enabled) noexcept
+  {
+    graphCaptured = false;
+    graphCapturedWithProjection = false;
+    predictGraphCaptured = false;
+    GetTerminalLayer()->SetCrossEntropy(enabled);
   }
 
   /// @brief Returns the network's terminal (final) layer.

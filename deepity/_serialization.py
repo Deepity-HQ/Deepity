@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from typing import Any, Optional
 
 from ._backend import dy
@@ -132,7 +133,9 @@ def read_card(path: str) -> dict[str, Any]:
     return json.loads(dy.read_model_metadata(as_path(path)).get("deepity.card", "{}"))
 
 
-def build_metadata(net: Any, network: str, hyperparameters: dict[str, Any], dtype: Optional[str]) -> dict[str, str]:
+def build_metadata(
+    net: Any, network: str, hyperparameters: dict[str, Any], dtype: Optional[str], extra: Optional[dict[str, Any]] = None
+) -> dict[str, str]:
     """The `deepity.*` metadata entries for `net`, ready to pass to the C++ save."""
     from importlib.metadata import PackageNotFoundError, version
 
@@ -150,6 +153,8 @@ def build_metadata(net: Any, network: str, hyperparameters: dict[str, Any], dtyp
     }
     if dtype is not None:
         model["dtype"] = dtype
+    if extra:
+        model.update(extra)
     if getattr(net, "input_shape", None) is not None:
         model["input_shape"] = [int(d) for d in net.input_shape]
 
@@ -184,6 +189,10 @@ def _json_field(meta: dict[str, str], key: str, path: str, default: Optional[str
     if not isinstance(value, dict):
         raise ValueError(f"{path}: {key} must be a JSON object.")
     return value
+
+
+# The spellings randomize_weights() accepts: "normal", "normal(mean,std)", "uniform(min,max)".
+_VALID_DIST = re.compile(r"normal|(normal|uniform)\([^(),]+,[^(),]+\)")
 
 
 def _known_hyperparameters(net: Any, saved: dict[str, Any], path: str) -> dict[str, Any]:
@@ -231,12 +240,26 @@ def _build(path: str, device: Optional[str], batch_size: Optional[int]) -> tuple
     if "input_shape" in model:
         kwargs["input_shape"] = tuple(model["input_shape"])
 
+    hyperparameters = dict(model.get("hyperparameters", {}))
+    dist = hyperparameters.get("dist")
+    if isinstance(dist, str) and not _VALID_DIST.fullmatch(dist):
+        import warnings
+
+        warnings.warn(f"{path}: ignoring the saved weight distribution {dist!r}, using 'normal'.", stacklevel=3)
+        hyperparameters["dist"] = "normal"  # old files could store a bare "uniform", which then meant normal
+
+    if name == "GaussSeidelPCN" and not model.get("terminal_layer"):
+        raise ValueError(
+            f"{path} was saved by a Deepity whose GaussSeidelPCN had no terminal layer, so its last weights were "
+            "never trained and predictions through them would be wrong. Retrain the network and save it again."
+        )
+
     net = classes[name](*architecture_from_json(model["layers"]), **kwargs)
     # The load that follows overwrites every weight, so the initial randomization (about 80% of a large
     # load) is skipped. A file without the training-only tensors (Psi) leaves those unset, so it keeps it.
     net._defer_randomize = meta.get(TRAINING_TENSORS_KEY) != "omitted"
     try:
-        net.configure(**_known_hyperparameters(net, model.get("hyperparameters", {}), path))
+        net.configure(**_known_hyperparameters(net, hyperparameters, path))
     finally:
         net._defer_randomize = False
 

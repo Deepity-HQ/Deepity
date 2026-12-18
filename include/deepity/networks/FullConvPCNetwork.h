@@ -22,6 +22,15 @@ namespace Deep
 class FullConvPCNetwork
 {
 public:
+  /// @brief Makes the next TrainStep()/Predict() record their CUDA graphs again. Rates, lambda and
+  /// the optimizer are baked into captured kernels, so call this after changing any of them.
+  /// No-op on CPU.
+  void InvalidateCapturedGraphs() noexcept
+  {
+    graphCaptured = false;
+    predictGraphCaptured = false;
+  }
+
   explicit FullConvPCNetwork(int batchSize, DeviceType device = DeviceType::DEVICE_CPU);
   ~FullConvPCNetwork() = default;
 
@@ -74,26 +83,31 @@ public:
 
   void SetOptimizer(OptimizerType o) noexcept
   {
+    InvalidateCapturedGraphs();
     for (auto& layer : layers)
       layer->SetOptimizer(o);
   }
   void SetPsiOptimizer(OptimizerType o) noexcept
   {
+    InvalidateCapturedGraphs();
     for (auto& layer : layers)
       layer->SetPsiOptimizer(o);
   }
   void SetLearningRate(float lr) noexcept
   {
+    InvalidateCapturedGraphs();
     for (auto& layer : layers)
       layer->SetLearningRate(lr);
   }
   void SetFeedbackRate(float fl) noexcept
   {
+    InvalidateCapturedGraphs();
     for (auto& layer : layers)
       layer->SetFeedbackRate(fl);
   }
   void SetInferenceRate(float ir) noexcept
   {
+    InvalidateCapturedGraphs();
     for (auto& layer : layers)
       layer->SetInferenceRate(ir);
   }
@@ -154,7 +168,7 @@ public:
   /// row-major [layer][stat] (4 stats/layer: error mean, error RMS,
   /// weight norm, dead-mu fraction). Call right after TrainStep() to see
   /// what the state that just drove a real weight update looked like.
-  std::vector<float> GetAllLayerDiagnostics() const noexcept;
+  std::vector<float> GetAllLayerDiagnostics() const;
 
   void Compile();
 
@@ -170,6 +184,8 @@ public:
   }
   void SetUseCrossEntropy(bool enabled) noexcept
   {
+    graphCaptured = false;
+    predictGraphCaptured = false;
     GetTerminalLayer()->SetCrossEntropy(enabled);
   }
   /// @see Goemaere et al., "ePC: Fast and Deep Predictive Coding in

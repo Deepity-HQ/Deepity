@@ -10,6 +10,7 @@
  */
 #include <cstdio>
 #include <cstring>
+#include <cmath>
 #include <deepity/backend/Backend.h>
 #include <deepity/networks/ConvPCNetwork.h>
 #include <deepity/networks/ConvPCNetworkT.h>
@@ -63,11 +64,11 @@ std::unique_ptr<DirectKPPCNetwork> MakeNet(unsigned seed)
 }
 
 template <typename T>
-bool SameRows(const T* a, const T* b, size_t rows, size_t cols, size_t stride, size_t* firstBad)
+bool SameRows(const T* a, const T* b, size_t rows, size_t cols, size_t stride, size_t* firstBad, double tol = 0.0)
 {
   for (size_t r = 0; r < rows; ++r)
     for (size_t c = 0; c < cols; ++c)
-      if (a[r * stride + c] != b[r * stride + c])
+      if (std::abs(double(a[r * stride + c]) - double(b[r * stride + c])) > tol * (1.0 + std::abs(double(a[r * stride + c]))))
       {
         *firstBad = r;
         return false;
@@ -331,8 +332,9 @@ std::unique_ptr<ConvPCNetwork> MakeConvPC(unsigned seed)
   return n;
 }
 
-/// @brief Compares every tensor of every layer's state dict, honouring row padding.
-template <typename Net> bool SameState(const Net& a, const Net& b)
+/// @brief Compares every tensor of every layer's state dict, honouring row padding. `tol` is relative
+/// (0 means bit-identical).
+template <typename Net> bool SameState(const Net& a, const Net& b, double tol = 0.0)
 {
   bool ok = true;
   for (size_t i = 0; i < a.GetLayers().size(); ++i)
@@ -348,7 +350,7 @@ template <typename Net> bool SameState(const Net& a, const Net& b)
       const auto [rows, width] = detail::RowsAndWidth(t.shape);
       const size_t stride = t.rowStride ? t.rowStride : width;
       size_t bad = 0;
-      const bool same = t.shape == u.shape && SameRows(t.data, u.data, rows, width, stride, &bad);
+      const bool same = t.shape == u.shape && SameRows(t.data, u.data, rows, width, stride, &bad, tol);
       if (!same)
         printf("  layer %zu tensor %s differs\n", i, name.c_str());
       ok &= same;
@@ -672,9 +674,10 @@ bool DirectDeviceLoad(const std::string& path)
 } // namespace
 
 /// @brief Resuming from a checkpoint must continue training bit-for-bit like the uninterrupted run:
-/// same moments, same step counters. A weights-only Load() must not.
+/// same moments, same step counters. A weights-only Load() must not. `tol` is only for networks that train
+/// a precision: the file keeps p but not log(p), so a resumed run rebuilds log(p) and differs in the last bits.
 template <typename Net, typename Make, typename S = float> bool CheckpointResumes(const char* name, Make make, const std::string& path, size_t inSize,
-                      size_t outSize)
+                      size_t outSize, double tol = 0.0)
 {
   std::vector<S> x(kBatch * inSize), y(kBatch * outSize, S(0.1));
   for (size_t i = 0; i < x.size(); ++i)
@@ -692,7 +695,7 @@ template <typename Net, typename Make, typename S = float> bool CheckpointResume
     resumed->TrainStep(x, y, 2);
     weightsOnly->TrainStep(x, y, 2);
   }
-  const bool same = SameState(*ref, *resumed);
+  const bool same = SameState(*ref, *resumed, tol);
   const bool differs = !SameState(*ref, *weightsOnly);
   const bool notCheckpoint = Throws([&] { ModelIO::Save(*ref, path); ModelIO::LoadCheckpoint(*resumed, path); });
   printf("%s\n", same ? "PASSED" : "FAILED");
@@ -802,7 +805,7 @@ static int Run()
   ok &= CheckpointResumes<GaussSeidelPCNetwork>("GaussSeidelPCNetwork", MakeGaussSeidel, path, 8, 4);
   ok &= CheckpointResumes<GaussSeidelPCNetworkT<double, double>, decltype(&MakeGaussSeidelDouble), double>(
       "GaussSeidelPCNetworkT<double>", MakeGaussSeidelDouble, path, 8, 4);
-  ok &= CheckpointResumes<DiscriminativePCNetwork>("DiscriminativePCNetwork", MakeDiscriminative, path, 8, 4);
+  ok &= CheckpointResumes<DiscriminativePCNetwork>("DiscriminativePCNetwork", MakeDiscriminative, path, 8, 4, 1e-6);
   ok &= CheckpointResumes<ConvPCNetwork>("ConvPCNetwork", MakeConvPC, path, 64, 10);
   ok &= CheckpointResumes<ConvPCNetworkT<double, double>, decltype(&MakeConvPCDouble), double>(
       "ConvPCNetworkT<double>", MakeConvPCDouble, path, 64, 10);
@@ -821,7 +824,7 @@ static int Run()
   ok &= CheckpointResumes<FullPCNetwork>("FullPCNetwork (staged)", MakeFullNet, path, 8, 4);
   ok &= CheckpointResumes<FullConvPCNetwork>("FullConvPCNetwork (staged)", MakeConvNet, path, 64, 10);
   ok &= CheckpointResumes<GaussSeidelPCNetwork>("GaussSeidelPCNetwork (staged)", MakeGaussSeidel, path, 8, 4);
-  ok &= CheckpointResumes<DiscriminativePCNetwork>("DiscriminativePCNetwork (staged)", MakeDiscriminative, path, 8, 4);
+  ok &= CheckpointResumes<DiscriminativePCNetwork>("DiscriminativePCNetwork (staged)", MakeDiscriminative, path, 8, 4, 1e-6);
   ok &= CheckpointResumes<ConvPCNetwork>("ConvPCNetwork (staged)", MakeConvPC, path, 64, 10);
   ok &= CheckpointResumes<SimplePCNetwork>("SimplePCNetwork (staged)", MakeSimple, path, 8, 4);
   ok &= CheckpointResumes<SimpleConvPCNetwork>("SimpleConvPCNetwork (staged)", MakeSimpleConv, path, 64, 10);

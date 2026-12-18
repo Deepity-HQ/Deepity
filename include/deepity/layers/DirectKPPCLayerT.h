@@ -63,6 +63,9 @@ protected:
   T* Psi = nullptr; ///< Direct feedback (DFA) weight matrix, shape [size, terminalSize].
   std::vector<AccumT> proj; ///< Scratch buffer for DirectFeedbackUpdate()'s W update.
 
+  bool useCrossEntropy = false; ///< Softmax cross-entropy error on this layer, see SetCrossEntropy().
+  std::vector<AccumT> rowEnergies; ///< Per-row energy scratch for the cross-entropy path, length batchSize.
+
   std::vector<AccumT> grad_W; ///< W's gradient scratch buffer; also SGD's row-sum scratch for grad_b.
   std::vector<AccumT> grad_b; ///< b's gradient scratch buffer; also SGD's row-sum scratch.
   std::vector<AccumT> m_W;    ///< Adam/AdamW first-moment buffer for W.
@@ -107,6 +110,17 @@ public:
 
   template <typename ArenaT> void BindMemory(ArenaT& arena);
   size_t GetRequiredElements() const noexcept;
+  /// @brief Makes this layer's error softmax(layerBelow's mu) - z instead of z - mu. Meant for the
+  /// terminal layer only: that error trains the output weights and is what Psi carries down.
+  void SetCrossEntropy(bool enabled) noexcept
+  {
+    useCrossEntropy = enabled;
+  }
+  /// @brief Returns whether the softmax cross-entropy error is enabled, see SetCrossEntropy().
+  bool GetCrossEntropy() const noexcept
+  {
+    return useCrossEntropy;
+  }
   /// @brief Randomizes W and Psi. Psi always uses its own fixed
   /// fan-scaled init, regardless of `distribution`.
   void RandomizeWeights(std::mt19937& seedGenerator, const char* distribution = "normal") noexcept;

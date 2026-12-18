@@ -84,6 +84,15 @@ public:
   /// @brief Updates this layer's precision estimate from current
   /// prediction errors, using the configured precision rate (pr).
   void UpdatePrecision() noexcept;
+  /// @brief Makes this layer's error softmax(layerBelow's mu) - z instead of the precision-weighted
+  /// z - mu. Meant for the terminal layer only. Its precision is reset to 1 and no longer learned,
+  /// so the error and the gradient it sends down are exactly the softmax cross-entropy ones.
+  void SetCrossEntropy(bool enabled) noexcept;
+  /// @brief Returns whether the softmax cross-entropy error is enabled, see SetCrossEntropy().
+  bool GetCrossEntropy() const noexcept
+  {
+    return useCrossEntropy;
+  }
 
   /// @brief No-op; exists for Layer interface conformance.
   void Flush() noexcept override {}
@@ -242,6 +251,14 @@ public:
   void InvalidateMuCache() noexcept
   {
     muCacheValid = false;
+    muFresh = false;
+  }
+
+  /// @brief Declares that the last ComputeMuOnly() used the current z and weights, so the next
+  /// CalculateState() reuses that mu. Anything that changes z or the weights clears it.
+  void MarkMuFresh() noexcept
+  {
+    muFresh = true;
   }
 
   /// @brief Sets the layer immediately above this one in the network.
@@ -285,7 +302,7 @@ public:
 
   /// @brief Rebuilds log_p from p. Call after a checkpoint load that
   /// only restores p.
-  void ResyncLogPrecision() noexcept;
+  void ResyncLogPrecision();
 
   /// @brief Fast-path forward projection that skips state initialization
   void ComputeMuOnly() noexcept;
@@ -380,6 +397,8 @@ private:
   float* z = nullptr;     ///< Beliefs/activations: (inChannels, inHeight,
                           ///< inWidth) per batch item
   float* e = nullptr;     ///< Prediction errors: same shape as z.
+  bool useCrossEntropy = false; ///< Softmax cross-entropy error on this layer, see SetCrossEntropy().
+  float* rowEnergies = nullptr; ///< Per-row energy scratch for the cross-entropy path (terminal layer only).
   float* dz_dt = nullptr; ///< State derivatives: same shape as z.
   float* p = nullptr;     ///< Precisions: (inChannels*inHeight*inWidth,), input-shaped.
   float* log_p = nullptr; ///< Log-precisions: same shape as p.
@@ -419,6 +438,7 @@ private:
   float* cachedMu = nullptr;
   /// @brief Flag to determine if the mu cache is currently valid
   bool muCacheValid = false;
+  bool muFresh = false; ///< mu/preact were just computed from the current z and weights; the next CalculateState() skips recomputing them.
 
   /// @brief mu's pre-activation value, snapshotted in ComputeMuOnly()
   /// right before Activation() overwrites mu in place.

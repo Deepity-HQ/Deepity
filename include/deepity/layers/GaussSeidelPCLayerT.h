@@ -49,6 +49,8 @@ protected:
   T* W = nullptr; ///< Weights.
   T* b = nullptr; ///< Biases.
   T* e = nullptr; ///< Errors.
+  bool useCrossEntropy = false; ///< Softmax cross-entropy error on this layer, see SetCrossEntropy().
+  std::vector<AccumT> rowEnergies; ///< Per-row energy scratch for the cross-entropy path, length batchSize.
   T* z = nullptr; ///< Internal state (belief).
 
   /// @brief This layer's own outgoing prediction. Stays clean and
@@ -206,6 +208,18 @@ public:
   void SetOptimizer(OptimizerType o) noexcept
   {
     opt = o;
+  }
+
+  /// @brief Makes this layer's error softmax(layerBelow's mu) - z instead of z - mu. Meant for the
+  /// terminal layer only: that error trains the output weights and is what the layers below receive.
+  void SetCrossEntropy(bool enabled) noexcept
+  {
+    useCrossEntropy = enabled;
+  }
+  /// @brief Returns whether the softmax cross-entropy error is enabled, see SetCrossEntropy().
+  bool GetCrossEntropy() const noexcept
+  {
+    return useCrossEntropy;
   }
 
   void SetLayerAbove(GaussSeidelPCLayerT* above) noexcept

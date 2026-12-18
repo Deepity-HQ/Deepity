@@ -1,6 +1,7 @@
 #include "deepity/layers/DirectKPPCLayerT.h"
 #include "deepity/backend/CPUBackendT.h"
 #include "deepity/utils/LayerBindHelpers.h"
+#include "deepity/utils/LayerError.h"
 #include "deepity/utils/Optimize.h"
 #include "deepity/utils/QuantFormat.h"
 #include "deepity/utils/RandomizeDistribution.h"
@@ -69,6 +70,7 @@ void DirectKPPCLayerT<T, AccumT>::BindMemory(ArenaT& arena)
 
   z = arena.Allocate(own_state_size);
   e = arena.Allocate(own_state_size);
+  rowEnergies.assign(batchSize, AccumT(0));
 
   backend->Zero(z, own_state_size);
   backend->Zero(e, own_state_size);
@@ -205,11 +207,8 @@ AccumT DirectKPPCLayerT<T, AccumT>::CalculateState(bool needEnergy) noexcept
     return AccumT(0);
   }
 
-  AccumT totalEnergy(0);
-  if (needEnergy)
-    totalEnergy = backend->ComputeErrorAndEnergy(e, z, layerBelow->mu, N);
-  else
-    backend->ComputeError(e, z, layerBelow->mu, N);
+  const AccumT totalEnergy = ComputeLayerError(*backend, useCrossEntropy, needEnergy, e, z, layerBelow->mu,
+                                               batchSize, size, rowEnergies.data());
 
   if (nextSize > 0)
     ComputeMuOnly();

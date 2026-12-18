@@ -9,6 +9,7 @@
 #include <map>
 #include <memory>
 #include <random>
+#include <stdexcept>
 #include <vector>
 
 /**
@@ -48,6 +49,14 @@ protected:
 
   bool isClamped = false;    ///< Whether ClampState() is currently active.
   bool muCacheValid = false; ///< Whether `cachedMu` holds a valid, up-to-date value.
+  bool trimmed = false; ///< Set at Compile(): buffers only a disabled feature uses are not allocated.
+
+  // What BindMemory() and GetRequiredElements() allocate. A standalone layer (trimmed == false) keeps everything.
+  bool NeedsMuCache() const noexcept { return !trimmed || layerBelow == nullptr; } // only the input layer is clamped
+  bool NeedsMomentum() const noexcept { return !trimmed || useMomentum; }
+  bool NeedsAdjoint() const noexcept { return !trimmed || useEPC; }
+  bool NeedsAdam(OptimizerType o) const noexcept { return !trimmed || o != OptimizerType::SGD; }
+  bool muFresh = false;      ///< mu/preact were just computed from the current z and weights; the next CalculateState() skips recomputing them.
 
   FullPCLayerT* layerAbove = nullptr; ///< The next layer up, or nullptr if this is terminal.
   FullPCLayerT* layerBelow =
@@ -114,6 +123,27 @@ protected:
 
   std::unique_ptr<MemoryArenaT<T>>
       localArena; ///< This layer's own arena, used when it isn't bound into a network-wide one.
+
+  /// @name Bidirectional PC (bPC), see SetBidirectional()
+  /// Everything below stays null/empty unless bPC is on, so a plain layer pays nothing for it.
+  ///@{
+  bool useBidirectional = false;
+  AccumT alphaGen = AccumT(1);  ///< Weight on the top-down errors.
+  AccumT alphaDisc = AccumT(1); ///< Weight on the bottom-up errors (scales `e`).
+  ActivationType downActivation = ActivationType::LINEAR; ///< Activation of the top-down prediction.
+  T* Wd = nullptr;         ///< Top-down weights, shape [size, nextSize].
+  T* bd = nullptr;         ///< Top-down bias, length size.
+  T* muDown = nullptr;     ///< Top-down prediction of this layer's z, shape [batchSize, size].
+  T* preactDown = nullptr; ///< Pre-activation of muDown.
+  T* eDown = nullptr;      ///< alphaGen * (z - muDown), shape [batchSize, size].
+  std::vector<AccumT> derivScratchDown; ///< f'(preactDown).
+  std::vector<AccumT> downDelta;        ///< f'(preactDown) * eDown, shape [batchSize, size].
+  std::vector<AccumT> grad_Wd, m_Wd, v_Wd, grad_bd, m_bd, v_bd;
+  mutable std::vector<T> hostWd, hostBd;
+  ///@}
+
+  /// @brief Weight update for Wd/bd, called from UpdateWeights() when bPC is on.
+  void UpdateDownWeights() noexcept;
 
   /// @name GetStateDict() host staging
   /// Host-side mirrors of W/b/Psi, for SyncStateDictFromDevice()/
@@ -205,13 +235,58 @@ public:
     return useMuPCInit;
   }
 
-  void SetResidual(bool enabled) noexcept
+  /// @throws std::invalid_argument if enabling it while size != nextSize, since the skip would
+  /// read past the end of z.
+  void SetResidual(bool enabled)
   {
+    if (enabled && size != nextSize)
+      throw std::invalid_argument("FullPCLayerT::SetResidual(): residual needs size == nextSize.");
     useResidual = enabled;
   }
   bool GetResidual() const noexcept
   {
     return useResidual;
+  }
+
+  /// @brief Turns on bidirectional PC: this layer also owns top-down weights Wd that predict its
+  /// own z from the layer above, adding alphaGen/2 ||z - f(Wd z_above + bd)||^2 to the energy, while
+  /// the existing bottom-up error is scaled by alphaDisc. Must be called before BindMemory().
+  void SetBidirectional(bool enabled, AccumT alphaGen, AccumT alphaDisc,
+                        ActivationType downActivation) noexcept
+  {
+    useBidirectional = enabled;
+    this->alphaGen = alphaGen;
+    this->alphaDisc = alphaDisc;
+    this->downActivation = downActivation;
+  }
+  bool GetBidirectional() const noexcept
+  {
+    return useBidirectional;
+  }
+  ActivationType GetActivation() const noexcept
+  {
+    return activationType;
+  }
+
+  /// @brief Computes muDown (the top-down prediction of this layer's z) from the layer above.
+  void ComputeDownMu() noexcept;
+  /// @brief Computes muDown, eDown and downDelta from the current beliefs. Returns the top-down
+  /// energy when asked for. No-op unless bPC is on and this layer has a layer above.
+  AccumT ComputeDownError(bool needEnergy) noexcept;
+  /// @brief dst = beta * dst + downDelta @ Wd, the signal this layer's top-down error sends to the
+  /// layer above. dst has shape [batchSize, nextSize].
+  void AccumulateDownFeedback(AccumT* dst, AccumT beta) noexcept;
+  const T* GetDownMu() const noexcept
+  {
+    return muDown;
+  }
+  T* GetDownWeights() noexcept
+  {
+    return Wd;
+  }
+  T* GetDownBiases() noexcept
+  {
+    return bd;
   }
 
   void SetCrossEntropy(bool enabled) noexcept
@@ -252,6 +327,14 @@ public:
   void ClampState(const std::vector<T>& inputData) noexcept;
   void UnclampState() noexcept;
   void ResetState() noexcept;
+  /// @brief True when direct feedback does nothing and may be skipped: the feedback rate is zero on
+  /// the CPU. Not applied on the GPU, where a recorded graph must keep honoring a later rate change.
+  bool FeedbackOff() const noexcept
+  {
+    return fl == AccumT(0) && backend->GetDeviceType() == DeviceType::DEVICE_CPU;
+  }
+  /// @brief Zeroes only the momentum buffer, the one state that would leak between batches.
+  void ResetMomentum() noexcept;
 
   bool IsClamped() const noexcept
   {
@@ -261,10 +344,22 @@ public:
   void InvalidateMuCache() noexcept
   {
     muCacheValid = false;
+    muFresh = false;
   }
 
-  void SetMomentum(bool enabled, AccumT beta = AccumT(0.9)) noexcept
+  /// @brief Declares that the last ComputeMuOnly() used the current z and weights, so the next
+  /// CalculateState() reuses that mu instead of running the GEMM again. Anything that changes z or
+  /// the weights clears it.
+  void MarkMuFresh() noexcept
   {
+    muFresh = true;
+  }
+
+  /// @throws std::logic_error if enabled after a Compile() that had it off.
+  void SetMomentum(bool enabled, AccumT beta = AccumT(0.9))
+  {
+    if (enabled && trimmed && nextSize > 0 && v == nullptr)
+      throw std::logic_error("FullPCLayerT::SetMomentum(): momentum was off at Compile(), so its buffer was never allocated. Enable it before Compile().");
     useMomentum = enabled;
     momentumBeta = beta;
   }
@@ -277,8 +372,11 @@ public:
     return momentumBeta;
   }
 
-  void SetUseEPC(bool enabled) noexcept
+  /// @throws std::logic_error if enabled after a Compile() that had it off.
+  void SetUseEPC(bool enabled)
   {
+    if (enabled && trimmed && nextSize > 0 && adjoint == nullptr)
+      throw std::logic_error("FullPCLayerT::SetUseEPC(): ePC was off at Compile(), so its buffer was never allocated. Enable it before Compile().");
     useEPC = enabled;
   }
   bool GetUseEPC() const noexcept
@@ -286,13 +384,25 @@ public:
     return useEPC;
   }
 
-  void SetOptimizer(OptimizerType o) noexcept
+  /// @throws std::logic_error if Adam/AdamW is requested but SGD was compiled (no moment buffers).
+  void SetOptimizer(OptimizerType o)
   {
+    if (o != OptimizerType::SGD && trimmed && nextSize > 0 && m_W.empty())
+      throw std::logic_error("FullPCLayerT::SetOptimizer(): the optimizer was SGD at Compile(), so Adam's buffers were never allocated. Set it before Compile().");
     opt = o;
   }
-  void SetPsiOptimizer(OptimizerType o) noexcept
+  /// @throws std::logic_error if Adam/AdamW is requested but SGD was compiled (no moment buffers).
+  void SetPsiOptimizer(OptimizerType o)
   {
+    if (o != OptimizerType::SGD && trimmed && nextSize > 0 && m_Psi.empty())
+      throw std::logic_error("FullPCLayerT::SetPsiOptimizer(): the Psi optimizer was SGD at Compile(), so Adam's buffers were never allocated. Set it before Compile().");
     optPsi = o;
+  }
+  /// @brief Makes the next BindMemory()/GetRequiredElements() skip buffers whose feature is off. Called by
+  /// the network's Compile(); a standalone layer keeps every buffer.
+  void TrimToActiveFeatures() noexcept
+  {
+    trimmed = true;
   }
   void SetLearningRate(AccumT learningRate) noexcept;
   void SetInferenceRate(AccumT inferenceRate) noexcept

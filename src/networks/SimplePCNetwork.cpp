@@ -1,9 +1,10 @@
+#include <deepity/utils/DenormalGuard.h>
+#include <deepity/utils/LayerError.h>
+#include <deepity/utils/RandomizeDistribution.h>
 #include <deepity/backend/CPUBackend.h>
 #include <deepity/networks/SimplePCNetwork.h>
 #include <iostream>
 #include <omp.h>
-#include <pmmintrin.h>
-#include <xmmintrin.h>
 
 namespace Deep
 {
@@ -44,6 +45,7 @@ void SimplePCNetwork::AddLayer(int size, int nextSize, float lr, float ir, float
 
 void SimplePCNetwork::RandomizeWeights(std::mt19937& rng, const char* distribution)
 {
+  ValidateDistribution(distribution);
   for (auto& l : layers)
     l->RandomizeWeights(rng, distribution);
 }
@@ -85,17 +87,21 @@ void SimplePCNetwork::UpdateWeights()
 float SimplePCNetwork::TrainStep(const std::vector<float>& x, const std::vector<float>& y,
                                  int inferenceSteps)
 {
+  DenormalGuard denormals;
   ResetState();
   Clamp(x);
   GetTerminalLayer()->ClampState(y);
 
+  // The energy is read on the last settling step, so the weights learn from the same errors as in
+  // FullPCNetwork and DiscriminativePCNetwork instead of a refreshed set.
+  float finalEnergy = 0.0f;
   for (int t = 0; t < inferenceSteps; t++)
   {
-    CalculateState(false);
+    const float energy = CalculateState(t + 1 == inferenceSteps);
+    if (t + 1 == inferenceSteps)
+      finalEnergy = energy;
     UpdateState();
   }
-
-  float finalEnergy = CalculateState(true);
 
   UpdateWeights();
   GetTerminalLayer()->UnclampState();
@@ -105,6 +111,7 @@ float SimplePCNetwork::TrainStep(const std::vector<float>& x, const std::vector<
 
 std::vector<float> SimplePCNetwork::Predict(const std::vector<float>& x, int inferenceSteps)
 {
+  DenormalGuard denormals;
   ResetState();
   Clamp(x);
 
@@ -115,6 +122,8 @@ std::vector<float> SimplePCNetwork::Predict(const std::vector<float>& x, int inf
       CalculateState(false);
       UpdateState();
     }
+    if (inferenceSteps > 0)
+      ReadOutLogits(layers, GetTerminalLayer(), *backend);
   };
 
   if (device == DeviceType::DEVICE_GPU)
@@ -180,22 +189,28 @@ float SimplePCNetwork::TrainStepWithProjection(const std::vector<float>& x,
                                                const std::vector<float>& y, int inferenceSteps,
                                                bool computeEnergy)
 {
+  DenormalGuard denormals;
   ResetState();
   Clamp(x);
   GetTerminalLayer()->ClampState(y);
+
+  auto trainPass = [&]()
+  {
+    ProjectForward();
+    for (int t = 0; t < inferenceSteps; ++t)
+    {
+      CalculateState(false);
+      UpdateState();
+    }
+    UpdateWeights();
+  };
 
   if (device == DeviceType::DEVICE_GPU)
   {
     if (!graphCaptured || capturedInferenceSteps != inferenceSteps)
     {
       backend->BeginGraphCapture();
-      ProjectForward();
-      for (int t = 0; t < inferenceSteps; ++t)
-      {
-        CalculateState(false);
-        UpdateState();
-      }
-      UpdateWeights();
+      trainPass();
       bool captureOk = backend->EndGraphCapture();
 
       if (captureOk)
@@ -226,23 +241,12 @@ float SimplePCNetwork::TrainStepWithProjection(const std::vector<float>& x,
     }
     else
     {
-      for (int t = 0; t < inferenceSteps; ++t)
-      {
-        CalculateState(false);
-        UpdateState();
-      }
-      UpdateWeights();
+      trainPass();
     }
   }
   else
   {
-    ProjectForward();
-    for (int t = 0; t < inferenceSteps; ++t)
-    {
-      CalculateState(false);
-      UpdateState();
-    }
-    UpdateWeights();
+    trainPass();
   }
 
   float finalEnergy = CalculateState(computeEnergy);
@@ -254,8 +258,11 @@ float SimplePCNetwork::TrainStepWithProjection(const std::vector<float>& x,
 std::vector<float> SimplePCNetwork::PredictWithProjection(const std::vector<float>& x,
                                                           int inferenceSteps)
 {
+  DenormalGuard denormals;
   ResetState();
   Clamp(x);
+  // ProjectForward() leaves every error at exactly zero, so settling changes nothing.
+  inferenceSteps = 0;
 
   auto settleAndProject = [&]()
   {
@@ -319,11 +326,7 @@ void SimplePCNetwork::SetMuCacheThreshold(float threshold) noexcept
 
 void SimplePCNetwork::Compile()
 {
-#pragma omp parallel
-  {
-    _MM_SET_FLUSH_ZERO_MODE(_MM_FLUSH_ZERO_ON);
-    _MM_SET_DENORMALS_ZERO_MODE(_MM_DENORMALS_ZERO_ON);
-  }
+  FlushDenormalsOnWorkers();
   size_t total_floats_needed = 0;
   for (auto& layer : layers)
     total_floats_needed += layer->GetRequiredFloats();

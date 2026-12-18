@@ -959,7 +959,7 @@ void FullConvPCLayer::ResetState() noexcept
     backend->Zero(v, ownStateSize);
 }
 
-std::vector<float> FullConvPCLayer::GetDiagnosticStats() const noexcept
+std::vector<float> FullConvPCLayer::GetDiagnosticStats() const
 {
   size_t eSize = (size_t)batchSize * inChannels * inHeight * inWidth;
   std::vector<float> eHost(eSize);

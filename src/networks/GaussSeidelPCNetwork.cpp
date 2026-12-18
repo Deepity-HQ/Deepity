@@ -1,3 +1,4 @@
+#include <deepity/utils/RandomizeDistribution.h>
 #include <deepity/backend/Backend.h>
 #include <deepity/networks/GaussSeidelPCNetwork.h>
 #include <iostream>
@@ -33,6 +34,7 @@ void GaussSeidelPCNetwork::AddLayer(int size, int nextSize, float lr, float ir, 
 
 void GaussSeidelPCNetwork::RandomizeWeights(std::mt19937& rng, const char* distribution)
 {
+  ValidateDistribution(distribution);
   for (auto& l : layers)
     l->RandomizeWeights(rng, distribution);
 }
@@ -184,22 +186,27 @@ float GaussSeidelPCNetwork::TrainStepWithProjection(const std::vector<float>& x,
   // terminal's z is what gets skipped.
   GetTerminalLayer()->ClampState(y);
 
+  auto trainPass = [&]()
+  {
+    ProjectForward();
+    // Only the terminal layer's error is computed immediately
+    // (e3 = z3 - mu3, target vs. projected prediction); hidden
+    // layers stay at zero. needEnergy=false: this return value
+    // is discarded either way, and the call must not
+    // synchronously read back from the GPU while this stream
+    // is being captured.
+    GetTerminalLayer()->ComputeError(false);
+    for (int t = 0; t < inferenceSteps; ++t)
+      Step(false);
+    UpdateWeights();
+  };
+
   if (device == DeviceType::DEVICE_GPU)
   {
     if (!graphCapturedWithProjection || capturedInferenceStepsWithProjection != inferenceSteps)
     {
       backend->BeginGraphCapture();
-      ProjectForward();
-      // Only the terminal layer's error is computed immediately
-      // (e3 = z3 - mu3, target vs. projected prediction); hidden
-      // layers stay at zero. needEnergy=false: this return value
-      // is discarded either way, and the call must not
-      // synchronously read back from the GPU while this stream
-      // is being captured.
-      GetTerminalLayer()->ComputeError(false);
-      for (int t = 0; t < inferenceSteps; ++t)
-        Step(false);
-      UpdateWeights();
+      trainPass();
       bool captureOk = backend->EndGraphCapture();
 
       if (captureOk)
@@ -220,20 +227,12 @@ float GaussSeidelPCNetwork::TrainStepWithProjection(const std::vector<float>& x,
     }
     else
     {
-      ProjectForward();
-      GetTerminalLayer()->ComputeError(false);
-      for (int t = 0; t < inferenceSteps; ++t)
-        Step(false);
-      UpdateWeights();
+      trainPass();
     }
   }
   else
   {
-    ProjectForward();
-    GetTerminalLayer()->ComputeError(false);
-    for (int t = 0; t < inferenceSteps; ++t)
-      Step(false);
-    UpdateWeights();
+    trainPass();
   }
 
   float finalEnergy = 0.0f;
@@ -251,6 +250,9 @@ std::vector<float> GaussSeidelPCNetwork::Predict(const std::vector<float>& x, in
 {
   ResetState();
   Clamp(x);
+  // ProjectForward() leaves every error at exactly zero, so settling changes nothing and a plain
+  // forward pass gives the same bits. Zeroing the count also keeps the graph cache key stable.
+  inferenceSteps = 0;
 
   auto settleAndProject = [&]()
   {

@@ -6,10 +6,10 @@ import numpy as np
 import numpy.typing as npt
 
 from ._backend import dy
-from ._serialization import ModelFileMixin
+from ._serialization import ModelFileMixin, build_metadata
 from ._interop import InputArray, to_numpy
 from .layer import Layer, Linear, Activation
-from .utils import _fit_with_progress
+from .utils import _fit_with_progress, _resolve_steps
 
 
 class GaussSeidelPCN(ModelFileMixin, dy.GaussSeidelPCNetwork):
@@ -140,6 +140,24 @@ class GaussSeidelPCN(ModelFileMixin, dy.GaussSeidelPCNetwork):
                 activation_deriv="d" + activation,
             )
 
+        # Terminal (sink) layer: without it the last layer's state is the previous layer's prediction,
+        # so the last Linear's output width never exists and predict() returns a hidden state.
+        terminal_size = next(
+            component.out_n
+            for component in reversed(self.architecture)
+            if isinstance(component, Linear)
+        )
+
+        super().add_layer(
+            terminal_size,
+            0,
+            lr=self._learning_rate,
+            ir=self._inference_rate,
+            lmbda=self._lambda,
+            activation="linear",
+            activation_deriv="dlinear",
+        )
+
     def configure(
         self,
         learning_rate: float = 1e-6,
@@ -147,7 +165,8 @@ class GaussSeidelPCN(ModelFileMixin, dy.GaussSeidelPCNetwork):
         lmbda: float = 1e-2,
         optimizer: str = "SGD",
         center_weights: bool = False,
-    ) -> None:
+        use_cross_entropy: bool = False,
+    ) -> "GaussSeidelPCN":
         """
         Configure the network and build its backend layers.
 
@@ -160,14 +179,28 @@ class GaussSeidelPCN(ModelFileMixin, dy.GaussSeidelPCNetwork):
             State-inference rate used during settling.
 
         lmbda:
-            Precision/regularization parameter for PC layers.
+            Weight decay (L2 regularization) coefficient.
 
         optimizer:
             Optimizer to use: SGD, ADAM, or ADAMW.
 
         center_weights:
             Re-center each layer's W rows after every weight update.
+
+        use_cross_entropy:
+            Use softmax cross-entropy error on the output layer instead of squared error. See
+            set_use_cross_entropy().
         """
+        if not self._configured and len(self.layers):  # a failed first attempt leaves its layers behind
+            raise RuntimeError("configure() failed part-way earlier. Build a new network.")
+        if self._configured:  # reconfigure: keep the layers and weights, apply the new settings
+            self.set_learning_rate(learning_rate)
+            self.set_inference_rate(inference_rate)
+            self.set_optimizer(optimizer)
+            self.set_lambda(lmbda)
+            self.set_center_weights(center_weights)
+            self.set_use_cross_entropy(use_cross_entropy)
+            return self
 
         self._learning_rate = learning_rate
         self._inference_rate = inference_rate
@@ -186,10 +219,15 @@ class GaussSeidelPCN(ModelFileMixin, dy.GaussSeidelPCNetwork):
 
         self._configured = True
         self.set_center_weights(center_weights)
+        self.set_use_cross_entropy(use_cross_entropy)
 
+        return self
+
+    def _file_metadata(self) -> dict[str, str]:
+        return build_metadata(self, "GaussSeidelPCN", self._current_hyperparameters(), None, {"terminal_layer": True})
 
     def _current_hyperparameters(self) -> dict:
-        return {"learning_rate": self._learning_rate, "inference_rate": self._inference_rate, "lmbda": self._lambda, "optimizer": self._optimizer, "center_weights": self._center_weights}
+        return {"learning_rate": self._learning_rate, "inference_rate": self._inference_rate, "lmbda": self._lambda, "optimizer": self._optimizer, "center_weights": self._center_weights, "use_cross_entropy": getattr(self, "_use_cross_entropy", False)}
 
     def _require_configured(self) -> None:
         if not self._configured:
@@ -197,6 +235,24 @@ class GaussSeidelPCN(ModelFileMixin, dy.GaussSeidelPCNetwork):
                 "The network must be configured before use. "
                 "Call net.configure(...) first."
             )
+
+    def set_lambda(self, lmbda: float) -> None:
+        """Set the weight-decay parameter on every layer."""
+        self._require_configured()
+
+        for layer in self.layers:
+            layer.set_lambda(lmbda)
+        self.invalidate_captured_graphs()
+
+        self._lambda = lmbda
+
+    def set_use_cross_entropy(self, enabled: bool) -> None:
+        """Use softmax cross-entropy error on the output layer: the error is target - softmax(output)
+        instead of target - output. Use it for classification. The layer's precision, if the class
+        has one, is held at 1 while it is on."""
+        self._require_configured()
+        super().set_use_cross_entropy(enabled)
+        self._use_cross_entropy = enabled
 
     def set_optimizer(self, optimizer: str) -> None:
         """Set the optimizer: SGD, ADAM, or ADAMW."""
@@ -223,6 +279,7 @@ class GaussSeidelPCN(ModelFileMixin, dy.GaussSeidelPCNetwork):
 
         for layer in self.layers:
             layer.set_inference_rate(ir)
+        self.invalidate_captured_graphs()
 
     def compile(self) -> None:
         """Compile the backend network."""
@@ -250,6 +307,8 @@ class GaussSeidelPCN(ModelFileMixin, dy.GaussSeidelPCNetwork):
 
         Hidden layers are reset for each batch and then settled using
         Gauss-Seidel dynamics.
+
+        @return Total settling energy accumulated over `steps`.
         """
 
         self._require_configured()
@@ -286,7 +345,8 @@ class GaussSeidelPCN(ModelFileMixin, dy.GaussSeidelPCNetwork):
         X: InputArray,
         steps: int,
     ) -> npt.NDArray[np.float32]:
-        """Settle the network and return the terminal-layer beliefs."""
+        """Return the terminal-layer beliefs. This is one forward pass and `steps` has no effect,
+        because the forward projection leaves every error at zero."""
 
         self._require_configured()
 
@@ -299,10 +359,13 @@ class GaussSeidelPCN(ModelFileMixin, dy.GaussSeidelPCNetwork):
         X: InputArray,
         Y: InputArray,
         epochs: int,
-        steps: int,
+        inference_steps: int = 1,
         initial_lr: Optional[float] = None,
         decay_rate: float = 1.0,
         shuffle: bool = True,
+        seed: Optional[int] = None,
+        verbose: bool = True,
+        steps: Optional[int] = None,
     ) -> "GaussSeidelPCN":
         """
         Run multi-epoch training with a live Rich progress display.
@@ -316,15 +379,18 @@ class GaussSeidelPCN(ModelFileMixin, dy.GaussSeidelPCNetwork):
         if initial_lr is None:
             initial_lr = self._learning_rate
 
+        inference_steps = _resolve_steps(inference_steps, steps)
         _fit_with_progress(
             self,
             to_numpy(X, np.float32),
             to_numpy(Y, np.float32),
             epochs,
-            steps,
+            inference_steps,
             initial_lr,
             decay_rate,
             shuffle,
+            seed,
+            verbose,
         )
 
         return self

@@ -1,12 +1,14 @@
 #include "deepity/layers/ConvPCLayerT.h"
 #include "deepity/backend/CPUBackendT.h"
 #include "deepity/utils/LayerBindHelpers.h"
+#include "deepity/utils/LayerError.h"
 #include "deepity/utils/Optimize.h"
 #include "deepity/utils/QuantFormat.h"
 #include "deepity/utils/RandomizeDistribution.h"
 #include <algorithm>
 #include <cmath>
 #include <hwy/base.h>
+#include <utility>
 
 namespace Deep
 {
@@ -107,6 +109,7 @@ void ConvPCLayerT<T, AccumT>::BindMemory(ArenaT& arena)
   z = arena.Allocate(ownStateSize);
   e = arena.Allocate(ownStateSize);
   dz_dt = arena.Allocate(ownStateSize);
+  rowEnergies.assign(batchSize, AccumT(0));
   p = arena.Allocate(ownSize);
   log_p = arena.Allocate(ownSize);
 
@@ -177,6 +180,7 @@ template <typename T, typename AccumT>
 void ConvPCLayerT<T, AccumT>::RandomizeWeights(std::mt19937& seedGenerator,
                                                const char* distribution) noexcept
 {
+  muFresh = false;
   if (outChannels == 0)
     return;
 
@@ -203,19 +207,22 @@ AccumT ConvPCLayerT<T, AccumT>::CalculateState(bool needEnergy) noexcept
     AccumT totalEnergy(0);
     if (needEnergy)
       totalEnergy = AccumT(-0.5) * AccumT(batchSize) * backend->Sum(log_p, ownSize);
-    if (outChannels > 0)
+    if (outChannels > 0 && !std::exchange(muFresh, false))
       ComputeMuOnly();
     return totalEnergy;
   }
 
   AccumT totalEnergy(0);
-  if (needEnergy)
+  if (useCrossEntropy)
+    totalEnergy = ComputeLayerError(*backend, true, needEnergy, e, z, layerBelow->mu, (size_t)batchSize,
+                                    ownSize, rowEnergies.data());
+  else if (needEnergy)
     totalEnergy =
         backend->ComputePrecisionWeightedErrorAndEnergy(e, z, layerBelow->mu, p, batchSize, ownSize);
   else
     backend->ComputePrecisionWeightedError(e, z, layerBelow->mu, p, batchSize, ownSize);
 
-  if (outChannels > 0)
+  if (outChannels > 0 && !std::exchange(muFresh, false))
     ComputeMuOnly();
 
   return totalEnergy;
@@ -267,6 +274,7 @@ template <typename T, typename AccumT> void ConvPCLayerT<T, AccumT>::ComputeMuOn
 
 template <typename T, typename AccumT> void ConvPCLayerT<T, AccumT>::UpdateState() noexcept
 {
+  muFresh = false;
   size_t ownSize = (size_t)inChannels * inHeight * inWidth;
   size_t ownStateSize = (size_t)batchSize * ownSize;
   size_t colCols = (outChannels > 0) ? (size_t)outHeight * outWidth : 0;
@@ -314,6 +322,7 @@ template <typename T, typename AccumT> void ConvPCLayerT<T, AccumT>::UpdateState
 
 template <typename T, typename AccumT> void ConvPCLayerT<T, AccumT>::UpdateWeights() noexcept
 {
+  muFresh = false;
   if (layerAbove == nullptr || outChannels == 0)
     return;
 
@@ -389,9 +398,19 @@ template <typename T, typename AccumT> void ConvPCLayerT<T, AccumT>::UpdateWeigh
   }
 }
 
+template <typename T, typename AccumT> void ConvPCLayerT<T, AccumT>::SetCrossEntropy(bool enabled) noexcept
+{
+  useCrossEntropy = enabled;
+  if (!enabled || p == nullptr)
+    return;
+  const size_t ownSize = (size_t)inChannels * inHeight * inWidth;
+  backend->Fill(p, ownSize, AccumT(1));
+  backend->Zero(log_p, ownSize);
+}
+
 template <typename T, typename AccumT> void ConvPCLayerT<T, AccumT>::UpdatePrecision() noexcept
 {
-  if (layerBelow == nullptr)
+  if (layerBelow == nullptr || useCrossEntropy)
     return;
 
   size_t ownSize = (size_t)inChannels * inHeight * inWidth;
@@ -400,6 +419,7 @@ template <typename T, typename AccumT> void ConvPCLayerT<T, AccumT>::UpdatePreci
 
 template <typename T, typename AccumT> void ConvPCLayerT<T, AccumT>::ResetState() noexcept
 {
+  muFresh = false;
   size_t ownStateSize = (size_t)batchSize * inChannels * inHeight * inWidth;
   backend->Zero(z, ownStateSize);
 }
@@ -412,6 +432,7 @@ void ConvPCLayerT<T, AccumT>::ClampState(const std::vector<T>& inputData) noexce
   backend->CopyFromHost(z, inputData.data(), copyElems);
   isClamped = true;
   muCacheValid = false;
+  muFresh = false;
 }
 
 template <typename T, typename AccumT> void ConvPCLayerT<T, AccumT>::UnclampState() noexcept
@@ -420,7 +441,7 @@ template <typename T, typename AccumT> void ConvPCLayerT<T, AccumT>::UnclampStat
 }
 
 template <typename T, typename AccumT>
-void ConvPCLayerT<T, AccumT>::ResyncLogPrecision() noexcept
+void ConvPCLayerT<T, AccumT>::ResyncLogPrecision()
 {
   size_t ownSize = (size_t)inChannels * inHeight * inWidth;
   std::vector<T> hostP(ownSize);

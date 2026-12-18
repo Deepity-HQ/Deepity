@@ -45,6 +45,17 @@ class DiscriminativePCNetwork
   bool autoSize = true;
 
 public:
+  /// @brief Makes the next TrainStep()/Predict() record their CUDA graphs again. Rates, lambda and
+  /// the optimizer are baked into captured kernels, so call this after changing any of them.
+  /// No-op on CPU.
+  void InvalidateCapturedGraphs() noexcept
+  {
+    graphCaptured = false;
+    graphCapturedWithProjection = false;
+    predictGraphCaptured = false;
+    predictGraphCapturedWithProjection = false;
+  }
+
   /// @brief Default constructor; initializes the network with
   /// auto-batch-size detection.
   /// @param device Which device this network's layers run on.
@@ -97,6 +108,7 @@ public:
   /// call any time before Compile().
   void SetOptimizer(OptimizerType opt) noexcept
   {
+    InvalidateCapturedGraphs();
     for (auto& layer : layers)
       layer->SetOptimizer(opt);
   }
@@ -176,6 +188,18 @@ public:
     return batchSize;
   }
 
+  /// @brief Uses softmax cross-entropy error on the terminal layer only: its error becomes
+  /// z - softmax(mu below) instead of the precision-weighted z - mu, and that layer's precision is
+  /// held at 1. Off by default. The energy then is a log-loss, not comparable with the other mode.
+  void SetUseCrossEntropy(bool enabled) noexcept
+  {
+    graphCaptured = false;
+    graphCapturedWithProjection = false;
+    predictGraphCaptured = false;
+    predictGraphCapturedWithProjection = false;
+    GetTerminalLayer()->SetCrossEntropy(enabled);
+  }
+
   /// @brief Returns the network's terminal (final) layer.
   /// @return Pointer to the last layer added via AddLayer(), or
   /// nullptr if no layers have been added.
@@ -191,6 +215,7 @@ public:
   /// @param lr The new learning rate.
   void SetLearningRate(float lr)
   {
+    InvalidateCapturedGraphs();
     for (auto& layer : layers)
       layer->SetLearningRate(lr);
   }
@@ -199,6 +224,7 @@ public:
   /// @param ir The new inference rate.
   void SetInferenceRate(float ir)
   {
+    InvalidateCapturedGraphs();
     for (auto& layer : layers)
       layer->SetInferenceRate(ir);
   }
@@ -207,6 +233,7 @@ public:
   /// @param pr The new precision rate.
   void SetPrecisionRate(float pr)
   {
+    InvalidateCapturedGraphs();
     for (auto& layer : layers)
       layer->SetPrecisionRate(pr);
   }
@@ -215,15 +242,16 @@ public:
   /// @param l The new lambda value.
   void SetLambda(float l)
   {
+    InvalidateCapturedGraphs();
     for (auto& layer : layers)
       layer->SetLambda(l);
   }
 
-  /// @brief Runs a complete training step (clamp, settle, update, unclamp).
+  /// @brief Runs a complete training step (clamp, settle, update weights and precision, unclamp).
   /// @param x The batched input data
   /// @param y The batched target data
   /// @param inferenceSteps The number of relaxation iterations
-  /// @return The final energy state of the network before weight updates
+  /// @return The network's energy after the weight update
   float TrainStep(const std::vector<float>& x, const std::vector<float>& y, int inferenceSteps);
 
   /// @brief Runs a forward prediction pass (clamp, settle, read).

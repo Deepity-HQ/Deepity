@@ -1,6 +1,7 @@
 #include "deepity/layers/GaussSeidelPCLayerT.h"
 #include "deepity/backend/CPUBackendT.h"
 #include "deepity/utils/LayerBindHelpers.h"
+#include "deepity/utils/LayerError.h"
 #include "deepity/utils/Optimize.h"
 #include "deepity/utils/QuantFormat.h"
 #include "deepity/utils/RandomizeDistribution.h"
@@ -169,11 +170,8 @@ AccumT GaussSeidelPCLayerT<T, AccumT>::ComputeError(bool needEnergy) noexcept
     return AccumT(0);
   }
 
-  if (needEnergy)
-    return backend->ComputeErrorAndEnergy(e, z, layerBelow->GetMu(), ownStateSize);
-
-  backend->ComputeError(e, z, layerBelow->GetMu(), ownStateSize);
-  return AccumT(0);
+  return ComputeLayerError(*backend, useCrossEntropy, needEnergy, e, z, layerBelow->GetMu(), (size_t)batchSize,
+                           (size_t)size, rowEnergies.data());
 }
 
 template <typename T, typename AccumT> void GaussSeidelPCLayerT<T, AccumT>::UpdateWeights() noexcept
@@ -341,6 +339,7 @@ void GaussSeidelPCLayerT<T, AccumT>::BindMemory(ArenaT& arena)
 
   z = arena.Allocate(own_state_size);
   e = arena.Allocate(own_state_size);
+  rowEnergies.assign(batchSize, AccumT(0));
   dz_dt.assign(own_state_size, AccumT(0));
 
   backend->Zero(z, own_state_size);

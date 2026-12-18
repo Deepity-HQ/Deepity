@@ -1,12 +1,14 @@
 #include "deepity/layers/SimpleConvPCLayerT.h"
 #include "deepity/backend/CPUBackendT.h"
 #include "deepity/utils/LayerBindHelpers.h"
+#include "deepity/utils/LayerError.h"
 #include "deepity/utils/Optimize.h"
 #include "deepity/utils/QuantFormat.h"
 #include "deepity/utils/RandomizeDistribution.h"
 #include <algorithm>
 #include <cmath>
 #include <hwy/base.h>
+#include <utility>
 
 namespace Deep
 {
@@ -107,6 +109,7 @@ void SimpleConvPCLayerT<T, AccumT>::BindMemory(ArenaT& arena)
   z = arena.Allocate(ownStateSize);
   e = arena.Allocate(ownStateSize);
   dz_dt = arena.Allocate(ownStateSize);
+  rowEnergies.assign(batchSize, AccumT(0));
 
   backend->Zero(z, ownStateSize);
   backend->Zero(e, ownStateSize);
@@ -176,6 +179,7 @@ template <typename T, typename AccumT>
 void SimpleConvPCLayerT<T, AccumT>::RandomizeWeights(std::mt19937& seedGenerator,
                                                      const char* distribution) noexcept
 {
+  muFresh = false;
   if (outChannels == 0)
     return;
 
@@ -199,18 +203,15 @@ AccumT SimpleConvPCLayerT<T, AccumT>::CalculateState(bool needEnergy) noexcept
   if (layerBelow == nullptr)
   {
     backend->Zero(e, ownStateSize);
-    if (outChannels > 0)
+    if (outChannels > 0 && !std::exchange(muFresh, false))
       ComputeMuOnly();
     return AccumT(0);
   }
 
-  AccumT totalEnergy(0);
-  if (needEnergy)
-    totalEnergy = backend->ComputeErrorAndEnergy(e, z, layerBelow->mu, ownStateSize);
-  else
-    backend->ComputeError(e, z, layerBelow->mu, ownStateSize);
+  const AccumT totalEnergy = ComputeLayerError(*backend, useCrossEntropy, needEnergy, e, z, layerBelow->mu,
+                                               (size_t)batchSize, ownSize, rowEnergies.data());
 
-  if (outChannels > 0)
+  if (outChannels > 0 && !std::exchange(muFresh, false))
     ComputeMuOnly();
 
   return totalEnergy;
@@ -262,6 +263,7 @@ template <typename T, typename AccumT> void SimpleConvPCLayerT<T, AccumT>::Compu
 
 template <typename T, typename AccumT> void SimpleConvPCLayerT<T, AccumT>::UpdateState() noexcept
 {
+  muFresh = false;
   size_t ownSize = (size_t)inChannels * inHeight * inWidth;
   size_t ownStateSize = (size_t)batchSize * ownSize;
   size_t colCols = (outChannels > 0) ? (size_t)outHeight * outWidth : 0;
@@ -312,6 +314,7 @@ template <typename T, typename AccumT> void SimpleConvPCLayerT<T, AccumT>::Updat
 
 template <typename T, typename AccumT> void SimpleConvPCLayerT<T, AccumT>::UpdateWeights() noexcept
 {
+  muFresh = false;
   if (layerAbove == nullptr || outChannels == 0)
     return;
 
@@ -398,6 +401,7 @@ template <typename T, typename AccumT> void SimpleConvPCLayerT<T, AccumT>::Updat
 
 template <typename T, typename AccumT> void SimpleConvPCLayerT<T, AccumT>::ResetState() noexcept
 {
+  muFresh = false;
   size_t ownStateSize = (size_t)batchSize * inChannels * inHeight * inWidth;
   backend->Zero(z, ownStateSize);
 }
@@ -410,6 +414,7 @@ void SimpleConvPCLayerT<T, AccumT>::ClampState(const std::vector<T>& inputData) 
   backend->CopyFromHost(z, inputData.data(), copyElems);
   isClamped = true;
   muCacheValid = false;
+  muFresh = false;
 }
 
 template <typename T, typename AccumT> void SimpleConvPCLayerT<T, AccumT>::UnclampState() noexcept

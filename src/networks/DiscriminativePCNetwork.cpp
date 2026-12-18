@@ -1,23 +1,14 @@
+#include <deepity/utils/RandomizeDistribution.h>
+#include <deepity/utils/LayerError.h>
 #include <deepity/backend/Backend.h>
 #include <deepity/networks/DiscriminativePCNetwork.h>
+#include <deepity/utils/DenormalGuard.h>
 #include <deepity/utils/ModelIO.h>
 #include <deepity/utils/Optimize.h>
 #include <iostream>
-#include <pmmintrin.h>
-#include <xmmintrin.h>
 
 namespace Deep
 {
-/// @brief Flushes denormal floats to zero on both input and output of
-/// SSE FP ops, avoiding the severe slowdown x86 FPUs hit computing
-/// with denormals, settling can drive values arbitrarily close to
-/// zero over many steps.
-static inline void ProtectFPU()
-{
-  _MM_SET_FLUSH_ZERO_MODE(_MM_FLUSH_ZERO_ON);
-  _MM_SET_DENORMALS_ZERO_MODE(_MM_DENORMALS_ZERO_ON);
-}
-
 DiscriminativePCNetwork::DiscriminativePCNetwork(DeviceType device)
     : batchSize(0)
     , autoSize(true)
@@ -65,6 +56,7 @@ void DiscriminativePCNetwork::AddLayer(int size, int nextSize, float lr, float i
 
 void DiscriminativePCNetwork::RandomizeWeights(std::mt19937& rng, const char* distribution)
 {
+  ValidateDistribution(distribution);
   for (auto& l : layers)
     l->RandomizeWeights(rng, distribution);
 }
@@ -114,6 +106,7 @@ void DiscriminativePCNetwork::ProjectForward() noexcept
   for (size_t i = 0; i + 1 < layers.size(); ++i)
   {
     layers[i]->ComputeMuOnly();
+    layers[i]->MarkMuFresh(); // the first CalculateState() reuses this mu
 
     // Don't overwrite an already-clamped layer's target with a
     // forward-projected guess.
@@ -132,7 +125,7 @@ float DiscriminativePCNetwork::TrainStepWithProjection(const std::vector<float>&
                                                        const std::vector<float>& y,
                                                        int inferenceSteps)
 {
-  ProtectFPU();
+  DenormalGuard denormals;
   ResetState();
   Clamp(x);
   // Clamped BEFORE ProjectForward() (reordered from the original
@@ -143,19 +136,24 @@ float DiscriminativePCNetwork::TrainStepWithProjection(const std::vector<float>&
   // comment for why.
   GetTerminalLayer()->ClampState(y);
 
+  auto trainPass = [&]()
+  {
+    ProjectForward();
+    for (int t = 0; t < inferenceSteps; ++t)
+    {
+      CalculateState(false);
+      UpdateState();
+    }
+    UpdatePrecision();
+    UpdateWeights();
+  };
+
   if (device == DeviceType::DEVICE_GPU)
   {
     if (!graphCapturedWithProjection || capturedInferenceStepsWithProjection != inferenceSteps)
     {
       backend->BeginGraphCapture();
-      ProjectForward();
-      for (int t = 0; t < inferenceSteps; ++t)
-      {
-        CalculateState(false);
-        UpdateState();
-      }
-      UpdatePrecision();
-      UpdateWeights();
+      trainPass();
       bool captureOk = backend->EndGraphCapture();
 
       if (captureOk)
@@ -186,26 +184,12 @@ float DiscriminativePCNetwork::TrainStepWithProjection(const std::vector<float>&
     }
     else
     {
-      ProjectForward();
-      for (int t = 0; t < inferenceSteps; ++t)
-      {
-        CalculateState(false);
-        UpdateState();
-      }
-      UpdatePrecision();
-      UpdateWeights();
+      trainPass();
     }
   }
   else
   {
-    ProjectForward();
-    for (int t = 0; t < inferenceSteps; ++t)
-    {
-      CalculateState(false);
-      UpdateState();
-    }
-    UpdatePrecision();
-    UpdateWeights();
+    trainPass();
   }
 
   float finalEnergy = CalculateState();
@@ -217,9 +201,11 @@ float DiscriminativePCNetwork::TrainStepWithProjection(const std::vector<float>&
 std::vector<float> DiscriminativePCNetwork::PredictWithProjection(const std::vector<float>& x,
                                                                   int inferenceSteps)
 {
-  ProtectFPU();
+  DenormalGuard denormals;
   ResetState();
   Clamp(x);
+  // ProjectForward() leaves every error at exactly zero, so settling changes nothing.
+  inferenceSteps = 0;
 
   auto settleAndProject = [&]()
   {
@@ -277,21 +263,28 @@ std::vector<float> DiscriminativePCNetwork::PredictWithProjection(const std::vec
 float DiscriminativePCNetwork::TrainStep(const std::vector<float>& x, const std::vector<float>& y,
                                          int inferenceSteps)
 {
+  DenormalGuard denormals;
   ResetState();
   Clamp(x);
   GetTerminalLayer()->ClampState(y);
+
+  auto trainPass = [&]()
+  {
+    for (int t = 0; t < inferenceSteps; t++)
+    {
+      CalculateState(false);
+      UpdateState();
+    }
+    UpdateWeights();
+    UpdatePrecision();
+  };
 
   if (device == DeviceType::DEVICE_GPU)
   {
     if (!graphCaptured || capturedInferenceSteps != inferenceSteps)
     {
       backend->BeginGraphCapture();
-      for (int t = 0; t < inferenceSteps; t++)
-      {
-        CalculateState(false);
-        UpdateState();
-      }
-      UpdateWeights();
+      trainPass();
       bool captureOk = backend->EndGraphCapture();
 
       if (captureOk)
@@ -322,22 +315,12 @@ float DiscriminativePCNetwork::TrainStep(const std::vector<float>& x, const std:
     }
     else
     {
-      for (int t = 0; t < inferenceSteps; t++)
-      {
-        CalculateState(false);
-        UpdateState();
-      }
-      UpdateWeights();
+      trainPass();
     }
   }
   else
   {
-    for (int t = 0; t < inferenceSteps; t++)
-    {
-      CalculateState(false);
-      UpdateState();
-    }
-    UpdateWeights();
+    trainPass();
   }
 
   float finalEnergy = CalculateState();
@@ -348,6 +331,7 @@ float DiscriminativePCNetwork::TrainStep(const std::vector<float>& x, const std:
 
 std::vector<float> DiscriminativePCNetwork::Predict(const std::vector<float>& x, int inferenceSteps)
 {
+  DenormalGuard denormals;
   ResetState();
   Clamp(x);
 
@@ -358,6 +342,8 @@ std::vector<float> DiscriminativePCNetwork::Predict(const std::vector<float>& x,
       CalculateState(false);
       UpdateState();
     }
+    if (inferenceSteps > 0)
+      ReadOutLogits(layers, GetTerminalLayer(), *backend);
   };
 
   if (device == DeviceType::DEVICE_GPU)

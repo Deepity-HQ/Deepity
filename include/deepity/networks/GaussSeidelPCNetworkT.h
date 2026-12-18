@@ -1,4 +1,5 @@
 #pragma once
+#include <deepity/utils/RandomizeDistribution.h>
 #include <deepity/backend/BackendT.h>
 #include <deepity/layers/GaussSeidelPCLayerT.h>
 #include <deepity/utils/DeviceMemoryArena.h>
@@ -67,6 +68,7 @@ public:
 
   void RandomizeWeights(std::mt19937& rng, const char* distribution = "normal")
   {
+    ValidateDistribution(distribution);
     for (auto& l : layers)
       l->RandomizeWeights(rng, distribution);
   }
@@ -136,6 +138,14 @@ public:
 
       backend->Copy(nextZ, mu, n);
     }
+  }
+
+  /// @brief Uses softmax cross-entropy error on the terminal layer only: its error becomes
+  /// z - softmax(mu below) instead of z - mu. Off by default. The energy then is a log-loss, not
+  /// comparable with the squared-error energy.
+  void SetUseCrossEntropy(bool enabled) noexcept
+  {
+    GetTerminalLayer()->SetCrossEntropy(enabled);
   }
 
   GaussSeidelPCLayerT<T, AccumT>* GetTerminalLayer() noexcept
@@ -222,6 +232,8 @@ public:
   {
     ResetState();
     Clamp(x);
+    // ProjectForward() leaves every error at exactly zero, so settling changes nothing.
+    inferenceSteps = 0;
 
     // Seed the hidden states with the forward pass. Without this,
     // inference starts from z=0 and fails to reach the target.

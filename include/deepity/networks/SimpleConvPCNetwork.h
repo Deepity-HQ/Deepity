@@ -25,6 +25,17 @@ class PCNDiagnostics;
 class SimpleConvPCNetwork
 {
 public:
+  /// @brief Makes the next TrainStep()/Predict() record their CUDA graphs again. Rates, lambda and
+  /// the optimizer are baked into captured kernels, so call this after changing any of them.
+  /// No-op on CPU.
+  void InvalidateCapturedGraphs() noexcept
+  {
+    graphCaptured = false;
+    graphCapturedWithProjection = false;
+    predictGraphCaptured = false;
+    predictGraphCapturedWithProjection = false;
+  }
+
   /// @brief Constructs an empty network; add layers via AddLayer(),
   /// then Compile() before use.
   /// @param batchSize Fixed batch size for every layer.
@@ -57,7 +68,7 @@ public:
   /// @brief Initializes every layer's weights randomly.
   /// @param distribution Forwarded to every layer's RandomizeWeights();
   /// see SimpleConvPCLayer::RandomizeWeights()'s own doc comment.
-  void RandomizeWeights(std::mt19937& rng, const char* distribution = "normal") noexcept;
+  void RandomizeWeights(std::mt19937& rng, const char* distribution = "normal");
   /// @brief Resets the beliefs (z) on every layer.
   void ResetState() noexcept;
 
@@ -89,6 +100,18 @@ public:
     centerWeights = enabled;
     graphCaptured = false;
     graphCapturedWithProjection = false;
+  }
+
+  /// @brief Uses softmax cross-entropy error on the terminal layer only: its error becomes
+  /// z - softmax(mu below) instead of z - mu. Off by default. The energy then is a log-loss, not
+  /// comparable with the squared-error energy.
+  void SetUseCrossEntropy(bool enabled) noexcept
+  {
+    graphCaptured = false;
+    graphCapturedWithProjection = false;
+    predictGraphCaptured = false;
+    predictGraphCapturedWithProjection = false;
+    GetTerminalLayer()->SetCrossEntropy(enabled);
   }
 
   /// @brief Returns the last layer (outChannels==0, the terminal one).

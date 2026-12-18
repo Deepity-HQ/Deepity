@@ -2,6 +2,8 @@
 
 #include <cstdio>
 #include <cstring>
+#include <stdexcept>
+#include <string>
 #include <deepity/backend/IComputeBackend.h>
 
 /**
@@ -20,6 +22,32 @@
 
 namespace Deep
 {
+/// @brief Throws std::invalid_argument unless `distribution` is null, the bare word "normal" (each
+/// layer's own default scale), or "normal(mean,std)" / "uniform(min,max)". Without this check a
+/// typo or a bare "uniform" would silently fall back to the default normal init.
+inline void ValidateDistribution(const char* distribution)
+{
+  if (!distribution || std::strcmp(distribution, "normal") == 0)
+    return;
+
+  char name[16] = {0};
+  float a = 0.0f, b = 0.0f;
+  int consumed = -1; // stays -1 unless the closing ")" matched
+#ifdef _MSC_VER
+  const int fields = sscanf_s(distribution, "%15[^(](%f,%f)%n", name, (unsigned)sizeof(name), &a, &b,
+                              &consumed);
+#else
+  const int fields = sscanf(distribution, "%15[^(](%f,%f)%n", name, &a, &b, &consumed);
+#endif
+  if (fields == 3 && consumed == (int)std::strlen(distribution) &&
+      (std::strcmp(name, "normal") == 0 || std::strcmp(name, "uniform") == 0))
+    return;
+
+  throw std::invalid_argument(std::string("Unrecognized weight distribution \"") + distribution +
+                              "\". Use \"normal\", \"normal(mean,std)\" or "
+                              "\"uniform(min,max)\".");
+}
+
 /// @brief Randomizes `buf` from a "name(a,b)" distribution string, e.g.
 /// "normal(0,1)" or "uniform(-0.3,0.3)". A `distribution` that doesn't
 /// parse as one of those two names (including the bare word "normal"

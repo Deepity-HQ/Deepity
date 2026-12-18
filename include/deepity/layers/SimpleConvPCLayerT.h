@@ -152,6 +152,26 @@ public:
   void InvalidateMuCache() noexcept
   {
     muCacheValid = false;
+    muFresh = false;
+  }
+
+  /// @brief Declares that the last ComputeMuOnly() used the current z and weights, so the next
+  /// CalculateState() reuses that mu. Anything that changes z or the weights clears it.
+  void MarkMuFresh() noexcept
+  {
+    muFresh = true;
+  }
+
+  /// @brief Makes this layer's error softmax(layerBelow's mu) - z instead of z - mu. Meant for the
+  /// terminal layer only: that error trains the output weights and is what the layers below receive.
+  void SetCrossEntropy(bool enabled) noexcept
+  {
+    useCrossEntropy = enabled;
+  }
+  /// @brief Returns whether the softmax cross-entropy error is enabled, see SetCrossEntropy().
+  bool GetCrossEntropy() const noexcept
+  {
+    return useCrossEntropy;
   }
 
   void SetLayerAbove(SimpleConvPCLayerT* above) noexcept
@@ -253,6 +273,8 @@ private:
 
   T* z = nullptr;
   T* e = nullptr;
+  bool useCrossEntropy = false; ///< Softmax cross-entropy error on this layer, see SetCrossEntropy().
+  std::vector<AccumT> rowEnergies; ///< Per-row energy scratch for the cross-entropy path, length batchSize.
   T* dz_dt = nullptr;
 
   T* mu = nullptr;
@@ -267,6 +289,7 @@ private:
 
   T* cachedMu = nullptr;
   bool muCacheValid = false;
+  bool muFresh = false; ///< mu/preact were just computed from the current z and weights; the next CalculateState() skips recomputing them.
 
   T* preact = nullptr;
   T* cachedPreact = nullptr;

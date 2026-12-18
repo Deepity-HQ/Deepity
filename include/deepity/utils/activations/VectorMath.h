@@ -1,6 +1,6 @@
 #pragma once
 #include <cstddef>
-#include <immintrin.h>
+#include <deepity/utils/X86Intrinsics.h>
 #include <omp.h>
 #include <sleef.h>
 

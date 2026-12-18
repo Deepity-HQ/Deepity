@@ -2,8 +2,10 @@
 #include <deepity/backend/CPUBackend.h>
 #include <deepity/layers/SimpleConvPCLayer.h>
 #include <deepity/utils/LayerBindHelpers.h>
+#include <deepity/utils/LayerError.h>
 #include <deepity/utils/Optimize.h>
 #include <deepity/utils/RandomizeDistribution.h>
+#include <utility>
 
 namespace Deep
 {
@@ -65,6 +67,8 @@ size_t SimpleConvPCLayer::GetRequiredFloats() const noexcept
   size_t ownStateSize = (size_t)batchSize * ownSize;
 
   total += pad16(ownStateSize) * 3; // z, e, dz_dt
+  if (outChannels == 0)
+    total += pad16(batchSize); // rowEnergies
 
   if (outChannels > 0)
   {
@@ -108,6 +112,11 @@ template <typename ArenaT> void SimpleConvPCLayer::BindMemory(ArenaT& arena)
   ArenaZero<ArenaT>(backend.get(), z, ownStateSize);
   ArenaZero<ArenaT>(backend.get(), e, ownStateSize);
   ArenaZero<ArenaT>(backend.get(), dz_dt, ownStateSize);
+  if (outChannels == 0)
+  {
+    rowEnergies = arena.AllocateFloats(batchSize);
+    ArenaZero<ArenaT>(backend.get(), rowEnergies, batchSize);
+  }
 
   if (outChannels > 0)
   {
@@ -173,6 +182,7 @@ template <typename ArenaT> void SimpleConvPCLayer::BindMemory(ArenaT& arena)
 void SimpleConvPCLayer::RandomizeWeights(std::mt19937& seedGenerator,
                                          const char* distribution) noexcept
 {
+  muFresh = false;
   if (outChannels == 0)
     return;
 
@@ -194,18 +204,15 @@ float SimpleConvPCLayer::CalculateState(bool needEnergy) noexcept
   if (layerBelow == nullptr)
   {
     backend->Zero(e, ownStateSize);
-    if (outChannels > 0)
+    if (outChannels > 0 && !std::exchange(muFresh, false))
       ComputeMuOnly();
     return 0.0f;
   }
 
-  float totalEnergy = 0.0f;
-  if (needEnergy)
-    totalEnergy = backend->ComputeErrorAndEnergy(e, z, layerBelow->mu, ownStateSize);
-  else
-    backend->ComputeError(e, z, layerBelow->mu, ownStateSize);
+  const float totalEnergy = ComputeLayerError(*backend, useCrossEntropy, needEnergy, e, z, layerBelow->mu,
+                                              (size_t)batchSize, ownSize, rowEnergies);
 
-  if (outChannels > 0)
+  if (outChannels > 0 && !std::exchange(muFresh, false))
     ComputeMuOnly();
 
   return totalEnergy;
@@ -301,6 +308,7 @@ void SimpleConvPCLayer::ComputeMuOnly() noexcept
 
 void SimpleConvPCLayer::UpdateState() noexcept
 {
+  muFresh = false;
   size_t ownSize = (size_t)inChannels * inHeight * inWidth;
   size_t ownStateSize = (size_t)batchSize * ownSize;
   size_t colCols = (outChannels > 0) ? (size_t)outHeight * outWidth : 0;
@@ -401,6 +409,7 @@ void SimpleConvPCLayer::UpdateState() noexcept
 
 void SimpleConvPCLayer::UpdateWeights() noexcept
 {
+  muFresh = false;
   if (layerAbove == nullptr || outChannels == 0)
     return;
 
@@ -611,6 +620,7 @@ void SimpleConvPCLayer::PrepareConvWorkspace() noexcept
 
 void SimpleConvPCLayer::ResetState() noexcept
 {
+  muFresh = false;
   size_t ownStateSize = (size_t)batchSize * inChannels * inHeight * inWidth;
   backend->Zero(z, ownStateSize);
 }
@@ -622,6 +632,7 @@ void SimpleConvPCLayer::ClampState(const std::vector<float>& inputData) noexcept
   backend->CopyFromHost(z, inputData.data(), copyFloats);
   isClamped = true;
   muCacheValid = false;
+  muFresh = false;
 }
 
 void SimpleConvPCLayer::UnclampState() noexcept

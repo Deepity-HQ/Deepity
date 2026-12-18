@@ -1,13 +1,14 @@
 #pragma once
+#include <deepity/utils/DenormalGuard.h>
+#include <deepity/utils/LayerError.h>
+#include <deepity/utils/RandomizeDistribution.h>
 #include <deepity/backend/BackendT.h>
 #include <deepity/layers/SimplePCLayerT.h>
 #include <deepity/utils/DeviceMemoryArena.h>
 #include <deepity/utils/MemoryArena.h>
 #include <memory>
-#include <pmmintrin.h>
 #include <random>
 #include <vector>
-#include <xmmintrin.h>
 
 /**
  * @file SimplePCNetworkT.h
@@ -55,6 +56,7 @@ public:
 
   void RandomizeWeights(std::mt19937& rng, const char* distribution = "normal")
   {
+    ValidateDistribution(distribution);
     for (auto& l : layers)
       l->RandomizeWeights(rng, distribution);
   }
@@ -102,6 +104,14 @@ public:
         layers[i]->CenterWeights();
   }
 
+  /// @brief Uses softmax cross-entropy error on the terminal layer only: its error becomes
+  /// z - softmax(mu below) instead of z - mu. Off by default. The energy then is a log-loss, not
+  /// comparable with the squared-error energy.
+  void SetUseCrossEntropy(bool enabled) noexcept
+  {
+    GetTerminalLayer()->SetCrossEntropy(enabled);
+  }
+
   SimplePCLayerT<T, AccumT>* GetTerminalLayer() noexcept
   {
     return layers.back().get();
@@ -132,6 +142,7 @@ public:
   /// @brief Runs a complete training step (clamp, settle, update, unclamp).
   AccumT TrainStep(const std::vector<T>& x, const std::vector<T>& y, int inferenceSteps)
   {
+    DenormalGuard denormals;
     ResetState();
     Clamp(x);
     GetTerminalLayer()->ClampState(y);
@@ -153,6 +164,7 @@ public:
   /// @brief Forward prediction: clamp input, settle, read terminal beliefs.
   std::vector<T> Predict(const std::vector<T>& x, int inferenceSteps)
   {
+    DenormalGuard denormals;
     ResetState();
     Clamp(x);
 
@@ -162,6 +174,8 @@ public:
       UpdateState();
     }
 
+    if (inferenceSteps > 0)
+      ReadOutLogits(layers, GetTerminalLayer(), *backend);
     SimplePCLayerT<T, AccumT>* terminal = GetTerminalLayer();
     const T* beliefs = terminal->GetBeliefs();
     size_t count = terminal->GetBatchSize() * terminal->GetInputSize();
@@ -204,6 +218,7 @@ public:
       CalculateState(false);
       UpdateState();
     }
+
     UpdateWeights();
 
     AccumT finalEnergy = CalculateState(computeEnergy);
@@ -217,6 +232,8 @@ public:
   {
     ResetState();
     Clamp(x);
+    // ProjectForward() leaves every error at exactly zero, so settling changes nothing.
+    inferenceSteps = 0;
 
     ProjectForward();
     for (int t = 0; t < inferenceSteps; t++)
@@ -245,11 +262,7 @@ public:
   /// @brief Loads all layers into one contiguous block of memory.
   void Compile()
   {
-#pragma omp parallel
-    {
-      _MM_SET_FLUSH_ZERO_MODE(_MM_FLUSH_ZERO_ON);
-      _MM_SET_DENORMALS_ZERO_MODE(_MM_DENORMALS_ZERO_ON);
-    }
+    FlushDenormalsOnWorkers();
     size_t total_elements_needed = 0;
     for (auto& layer : layers)
       total_elements_needed += layer->GetRequiredElements();

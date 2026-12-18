@@ -10,7 +10,7 @@ from ._interop import InputArray, is_cuda_array, to_cuda_capsule, to_numpy
 from ._serialization import as_path
 from ._serialization import build_metadata, for_inference_metadata, read_training_state, shard_bytes, training_metadata
 from .layer import Activation, Layer, Linear
-from .utils import _fit_with_progress
+from .utils import _fit_with_progress, _resolve_steps
 
 
 _IMPL_BY_DTYPE = {
@@ -77,10 +77,24 @@ class FullPCN:
             (plain Gaussian energy everywhere else). Safe to toggle any
             time after configure().
 
-    use_mu_pc_scaling and use_residual_connections are compile()-time
-    decisions: set them via configure(), not afterwards. The other four
-    extras are read fresh every settling step and can be flipped at any
-    point via their own set_use_*() method.
+        use_bpc / bpc_alpha_gen / bpc_alpha_disc / bpc_input_activation:
+            Bidirectional PC: every layer also learns top-down weights
+            that predict its own state from the layer above, so one
+            network classifies (image in, label out) and generates
+            (label in, image out, see generate()). Replaces DKP's direct
+            feedback, and wants more settling steps (about 8 to train,
+            100 to predict). Compile()-time only; CPU, float32/float64
+            only; cannot combine with muPC scaling, residual connections,
+            ePC or cross-entropy. See Oliviers, Tang & Bogacz,
+            https://arxiv.org/abs/2505.23415.
+
+    use_mu_pc_scaling, use_residual_connections and use_bpc are
+    compile()-time decisions: set them via configure(), not afterwards.
+    The other four extras are read fresh every settling step and can be
+    flipped at any point via their own set_use_*() method, except that
+    use_momentum and use_epc can only be switched ON if they were on at
+    configure(), as can the ADAM/ADAMW optimizers: their buffers are only
+    allocated for features that are on, and a late enable raises RuntimeError.
 
     dtype selects which templated C++ backend (FullPCNetworkT<T>) this
     instance wraps: "float32" (the default, every existing caller's
@@ -152,6 +166,8 @@ class FullPCN:
         # explicitly wrapped method/property above takes precedence) --
         # forwards anything else (e.g. batch_size) straight to the
         # underlying bound network.
+        if name == "_impl" or name.startswith("__"):  # not built yet (copy, pickle): don't recurse
+            raise AttributeError(name)
         return getattr(self._impl, name)
 
     def _validate_architecture(self) -> None:
@@ -255,6 +271,10 @@ class FullPCN:
         use_momentum: bool = False,
         momentum_beta: float = 0.9,
         use_cross_entropy: bool = False,
+        use_bpc: bool = False,
+        bpc_alpha_gen: float = 0.01,
+        bpc_alpha_disc: float = 1.0,
+        bpc_input_activation: str = "tanh",
         seed: Optional[int] = None,
         dist: str = "normal",
         center_weights: bool = False,
@@ -286,6 +306,17 @@ class FullPCN:
         use_momentum, momentum_beta, use_cross_entropy:
             See the class docstring; every extra is OFF by default.
 
+        use_bpc:
+            Bidirectional PC, see the class docstring.
+
+        bpc_alpha_gen, bpc_alpha_disc:
+            Weights on the top-down and bottom-up errors. The top-down
+            errors are larger, so alpha_gen is usually much smaller.
+
+        bpc_input_activation:
+            Activation of the top-down prediction of the input layer:
+            "tanh" for data in [-1, 1], "linear" for unbounded data.
+
         seed:
             Optional seed for weight randomization, for reproducible
             runs. None (the default) uses a nondeterministic seed.
@@ -299,6 +330,42 @@ class FullPCN:
         center_weights:
             Re-center each layer's W rows after every weight update.
         """
+        if not self._configured and len(self.layers):  # a failed first attempt leaves its layers behind
+            raise RuntimeError("configure() failed part-way earlier. Build a new network.")
+        if self._configured:  # reconfigure: keep the layers and weights, apply the new settings
+            baked = {"use_mu_pc_scaling": use_mu_pc_scaling, "use_residual_connections": use_residual_connections,
+                     "use_bpc": use_bpc, "bpc_alpha_gen": bpc_alpha_gen, "bpc_alpha_disc": bpc_alpha_disc,
+                     "bpc_input_activation": bpc_input_activation}
+            changed = [k for k, v in baked.items() if self._flags.get(k) != v and (use_bpc or self._flags.get("use_bpc") or not k.startswith(("bpc_",)))]
+            if changed:
+                raise ValueError(f"configure() cannot change {', '.join(changed)} on a built network: it is baked in at compile time. Build a new network.")
+            new = dict(
+                learning_rate=learning_rate, feedback_rate=feedback_rate, inference_rate=inference_rate, lmbda=lmbda,
+                optimizer=optimizer, psi_optimizer=psi_optimizer, use_ipc=use_ipc, use_epc=use_epc,
+                use_momentum=use_momentum, momentum_beta=momentum_beta, use_cross_entropy=use_cross_entropy,
+                center_weights=center_weights,
+            )
+            old = dict(
+                learning_rate=self._learning_rate, feedback_rate=self._feedback_rate,
+                inference_rate=self._inference_rate, lmbda=self._lambda, optimizer=self._optimizer,
+                psi_optimizer=self._psi_optimizer, use_ipc=self._flags["use_ipc"], use_epc=self._flags["use_epc"],
+                use_momentum=self._flags["use_momentum"], momentum_beta=self._flags["momentum_beta"],
+                use_cross_entropy=self._flags["use_cross_entropy"], center_weights=self._flags["center_weights"],
+            )
+            try:
+                self._apply_settings(new)
+            except Exception:
+                self._apply_settings(old)  # a setting this build cannot take (e.g. ADAM on an SGD build): undo the rest
+                raise
+            return self
+        if use_bpc:
+            if self.device != "cpu" or self.dtype not in ("float32", "float64"):
+                raise ValueError("use_bpc supports device='cpu' with dtype 'float32' or 'float64' only.")
+            if use_mu_pc_scaling or use_residual_connections or use_epc or use_cross_entropy:
+                raise ValueError(
+                    "use_bpc cannot combine with use_mu_pc_scaling, use_residual_connections, use_epc or use_cross_entropy."
+                )
+
         self._learning_rate = learning_rate
         self._inference_rate = inference_rate
         self._feedback_rate = feedback_rate
@@ -318,6 +385,8 @@ class FullPCN:
         # in configure() itself.
         self._impl.set_use_mu_pc_scaling(use_mu_pc_scaling)
         self._impl.set_use_residual_connections(use_residual_connections)
+        if use_bpc:
+            self._impl.set_use_bidirectional(True, bpc_alpha_gen, bpc_alpha_disc, bpc_input_activation)
         self._impl.set_use_ipc(use_ipc)
         self._impl.set_use_epc(use_epc)
         self._impl.set_use_momentum(use_momentum, momentum_beta)
@@ -342,6 +411,10 @@ class FullPCN:
             "use_momentum": use_momentum,
             "momentum_beta": momentum_beta,
             "use_cross_entropy": use_cross_entropy,
+            "use_bpc": use_bpc,
+            "bpc_alpha_gen": bpc_alpha_gen,
+            "bpc_alpha_disc": bpc_alpha_disc,
+            "bpc_input_activation": bpc_input_activation,
             "dist": dist,
             "center_weights": center_weights,
         }
@@ -355,13 +428,18 @@ class FullPCN:
                 "Call net.configure(...) before training or prediction."
             )
 
+    def _require_unconfigured(self, name: str) -> None:
+        if self._configured:
+            raise RuntimeError(f"{name}() only works before configure(): it is baked in at compile time. Pass it to configure().")
+
     def set_use_mu_pc_scaling(self, enabled: bool) -> None:
         """
         Enable/disable muPC's Table 1 parameterization. Only takes effect
         if set before compile() (i.e. via configure()'s own kwarg, or
         before a manual compile() call); calling this after the network
-        is already configured has no effect.
+        is already configured raises.
         """
+        self._require_unconfigured("set_use_mu_pc_scaling")
         self._impl.set_use_mu_pc_scaling(enabled)
 
     def set_use_residual_connections(self, enabled: bool) -> None:
@@ -370,7 +448,28 @@ class FullPCN:
         takes effect if set before compile(), same caveat as
         set_use_mu_pc_scaling().
         """
+        self._require_unconfigured("set_use_residual_connections")
         self._impl.set_use_residual_connections(enabled)
+
+    def invalidate_captured_graphs(self) -> None:
+        """Makes the next train_step()/predict() record their CUDA graphs again. The setters call it for you.
+        No-op on CPU."""
+        self._impl.invalidate_captured_graphs()
+
+    def _apply_settings(self, s: dict) -> None:
+        self.set_learning_rate(s["learning_rate"])
+        self.set_feedback_rate(s["feedback_rate"])
+        self.set_inference_rate(s["inference_rate"])
+        for layer in self.layers:
+            layer.set_lambda(s["lmbda"])
+        self._lambda = s["lmbda"]
+        self.set_optimizer(s["optimizer"])
+        self.set_psi_optimizer(s["psi_optimizer"])
+        self.set_use_ipc(s["use_ipc"])
+        self.set_use_epc(s["use_epc"])
+        self.set_use_momentum(s["use_momentum"], s["momentum_beta"])
+        self.set_use_cross_entropy(s["use_cross_entropy"])
+        self.set_center_weights(s["center_weights"])
 
     def set_use_ipc(self, enabled: bool) -> None:
         """Enable/disable incremental PC. Safe to call at any time."""
@@ -379,13 +478,15 @@ class FullPCN:
         self._flags["use_ipc"] = enabled
 
     def set_use_epc(self, enabled: bool) -> None:
-        """Enable/disable ePC settling. Safe to call at any time."""
+        """Enable/disable ePC settling. Switching it ON needs it to have been on at configure(): the buffers are
+        only allocated then, so a late enable raises RuntimeError. Switching it off is always fine."""
         self._require_configured()
         self._impl.set_use_epc(enabled)
         self._flags["use_epc"] = enabled
 
     def set_use_momentum(self, enabled: bool, beta: float = 0.9) -> None:
-        """Enable/disable momentum settling. Safe to call at any time."""
+        """Enable/disable momentum settling. Switching it ON needs it to have been on at configure(): the buffers
+        are only allocated then, so a late enable raises RuntimeError. Switching it off is always fine."""
         self._require_configured()
         self._impl.set_use_momentum(enabled, beta)
         self._flags.update(use_momentum=enabled, momentum_beta=beta)
@@ -405,12 +506,13 @@ class FullPCN:
         self._flags["center_weights"] = enabled
 
     def set_optimizer(self, optimizer: str) -> None:
-        """Set the optimizer used for the forward weights W."""
+        """Set the optimizer used for the forward weights W. ADAM/ADAMW need the optimizer to have been ADAM/ADAMW at
+        configure() (their moment buffers are only allocated then), otherwise this raises RuntimeError. SGD is always fine."""
         self._impl.set_optimizer(optimizer)
         self._optimizer = optimizer
 
     def set_psi_optimizer(self, optimizer: str) -> None:
-        """Set the optimizer used for the feedback weights Psi."""
+        """Set the optimizer used for the feedback weights Psi. Same rule as set_optimizer()."""
         self._impl.set_psi_optimizer(optimizer)
         self._psi_optimizer = optimizer
 
@@ -531,8 +633,9 @@ class FullPCN:
         X: InputArray,
         inference_steps: Optional[int] = None,
     ) -> npt.NDArray[np.float32]:
-        """Run inference on `X`, settling for `inference_steps` iterations (default: the model's
-        `default_inference_steps`, which a loaded model file sets).
+        """Run inference on `X` (default steps: the model's `default_inference_steps`, which a
+        loaded model file sets). Without bPC this is one forward pass and `inference_steps` has
+        no effect, because the forward projection leaves every error at zero.
         @return The terminal layer's beliefs."""
         self._require_configured()
 
@@ -555,6 +658,21 @@ class FullPCN:
             )
         )
 
+    def generate(
+        self,
+        Y: InputArray,
+        inference_steps: int = 100,
+    ) -> npt.NDArray[np.float32]:
+        """Bidirectional PC only: clamp the output layer to `Y` (for example one-hot labels), leave
+        the input layer free, and settle for `inference_steps` iterations.
+        @return The input layer's beliefs, one generated sample per row of `Y`."""
+        self._require_configured()
+
+        if not self._flags.get("use_bpc"):
+            raise RuntimeError("generate() needs a network configured with use_bpc=True.")
+
+        return np.asarray(self._impl.generate(to_numpy(Y, self._np_dtype).flatten(), inference_steps))
+
     def fit(
         self,
         X: InputArray,
@@ -564,6 +682,9 @@ class FullPCN:
         initial_lr: Optional[float] = None,
         decay_rate: float = 1.0,
         shuffle: bool = True,
+        seed: Optional[int] = None,
+        verbose: bool = True,
+        steps: Optional[int] = None,
     ) -> "FullPCN":
         """Train the network for multiple epochs."""
         self._require_configured()
@@ -571,6 +692,7 @@ class FullPCN:
         if initial_lr is None:
             initial_lr = self._learning_rate
 
+        inference_steps = _resolve_steps(inference_steps, steps)
         _fit_with_progress(
             self,
             to_numpy(X, self._np_dtype),
@@ -580,6 +702,8 @@ class FullPCN:
             initial_lr,  # type: ignore
             decay_rate,
             shuffle,
+            seed,
+            verbose,
         )
 
         return self

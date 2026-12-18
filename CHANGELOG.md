@@ -12,7 +12,23 @@ earlier history.
 
 ## [Unreleased]
 
+## [0.1.0a9] - 2026-12-17
+
 ### Added
+
+- `tests/pyDlpackVerify.py` covers DLPack input (#72): every wrapper class takes any object exporting `__dlpack__` (torch, JAX) and gives the same predictions and weights as numpy, including float64 input and read-only exports. It uses stand-in exporters, and real torch and JAX arrays when installed. CUDA-tensor input on `FullPCN` is still untested on a GPU.
+
+- `configure()` can be called again on a built network, on every wrapper class (#103). Like `DKPPCN` already did, it keeps the layers and weights and applies the new settings (rates, lambda, optimizer, `center_weights`, `use_cross_entropy`; on `FullPCN` also iPC, ePC and momentum). It no longer raises "was already called". `FullPCN` raises a `ValueError` naming any setting that is baked in at compile time and would change (muPC scaling, residual connections, bPC). Call `randomize_weights(seed)` to reinitialize. No C++ change was needed, since only the settings were ever re-applied. `tests/pyReconfigureVerify.py` covers it.
+
+- (Changed) The headers no longer include `<immintrin.h>` on non-x86 targets (#98). One guard, `utils/X86Intrinsics.h`, replaces seven direct includes, and the unused `hsum256_ps` and `hsum128_ps` helpers in `Optimize.h` are gone. Every intrinsic block was already behind an x86 feature macro with a scalar fallback, so x86 builds are unchanged. CI now builds and tests on arm64 (gcc, OpenBLAS, NEON; SVE targets are disabled until `Blake3.cpp` stops keeping arrays of Highway vectors, and oneDNN is off).
+
+- `fit()` takes `seed` and `verbose` on every wrapper class (#103). Shuffling now uses its own generator, so `fit` no longer reads or advances the global numpy RNG, and `seed` makes a run repeatable. `verbose=False` silences the header and progress bars. `tests/pyFitArgsVerify.py` covers it.
+
+- Softmax cross-entropy output error (#91) on every network family: `configure(use_cross_entropy=True)` and `set_use_cross_entropy()` on `SimplePCN`, `SequentialPCN`, `GaussSeidelPCN`, `SimpleConvolutionalPCN`, `ConvolutionalPCN` and the matching C++ networks (float and templated); `DKPPCN` and `FullPCN` already had it. The output error becomes `softmax(output) - target`, so the weight update is the exact cross-entropy gradient. On the precision-weighted classes (`ConvolutionalPCN`) the output layer's precision is held at 1 while it is on. `predict` still returns logits. The energy is a log-loss, not comparable with the squared-error one. Switching it now also invalidates captured CUDA graphs on every network (it did not on `FullPCN`, `DKPPCN` and the new ones). `tests/pyCrossEntropyVerify.py` checks the one-step gradient, learning and save/load for each family.
+
+- CMake option `DEEPITY_BUILD_BENCHMARKS` (default ON). OFF skips fetching Google Benchmark and building `ActivationBenchmark`, `GflopsBenchmark` and `ReadmeBenchmark`. The Windows CI job turns it off.
+
+- Bidirectional predictive coding (Oliviers, Tang and Bogacz, arXiv 2505.23415) as an opt-in `FullPCN` extra: `configure(use_bpc=True, bpc_alpha_gen=..., bpc_alpha_disc=..., bpc_input_activation=...)`. Every layer also learns top-down weights, so one network classifies (`predict`) and generates (`generate(labels)`). It replaces DKP feedback, is CPU float32/float64 only, and cannot combine with muPC scaling, residual connections, ePC or cross-entropy. Off by default: no extra buffers, no extra random draws, and model files are unchanged. `tests/tBidirectionalPCVerify.cpp` checks every weight and state gradient against finite differences.
 
 - `SequentialPCN(..., device="cuda")`, and a `DiscriminativePCNetwork(batch_size, device)` binding. `tests/pyGpuCheckpointVerify.py` covers it (not yet run on a GPU).
 
@@ -36,6 +52,7 @@ earlier history.
 - Test fixture `tests/data/golden_v1_dtypes.safetensors`: one tensor for each of the 17 dtypes, with exact
   bytes checked. The Windows CI job now runs the file-format tests.
 
+- `DKPPCN.configure(use_cross_entropy=...)` (and `set_use_cross_entropy()` on `DirectKPPCNetwork` / `DirectKPPCLayer`): the output error becomes softmax(output) - target instead of output - target, for both the output weights and the Psi feedback to hidden layers. Off by default, which leaves the existing behavior and memory layout unchanged. Float DKP family only.
 - `DKPPCN.configure(psi_decay=...)` (and `set_psi_decay()` on `DirectKPPCNetwork` / `DirectKPPCLayer`): a decay applied to the direct feedback weights Psi alone, separate from `lmbda`, which keeps governing W. The default (`None`) keeps the previous behavior exactly: no decay on Psi under SGD, `lmbda` under AdamW. Only the float DKP family has it; `DirectKPPCNetworkT` / `DirectKPPCLayerT` do not yet.
 
 - Self-describing model files for `DKPPCN` and `FullPCN`: `net.save(path)` stores the architecture, hyperparameters and default settling steps next to the weights, and `deepity.load(path)` rebuilds the network from the file alone. `predict()` now defaults to the model's `default_inference_steps` (1 for a new model; a loaded file restores its saved value). New `deepity.dy.read_model_metadata(path)` reads a file's metadata without loading weights, and every native network's `save()` accepts an optional `metadata` map.
@@ -68,6 +85,25 @@ earlier history.
 
 ### Changed
 
+- `fit()` uses one signature everywhere (#103): the step count is `inference_steps` (default 1), as on `FullPCN` and `DKPPCN`. Positional calls are unchanged. The old `steps=` keyword on `SimplePCN`, `SequentialPCN`, `GaussSeidelPCN`, `SimpleConvolutionalPCN` and `ConvolutionalPCN` still works and raises a `DeprecationWarning`. Without `steps` it now defaults to 1 instead of being required.
+
+- FullPCN (FullPCNetwork and FullPCNetworkT) allocates only the buffers its configured features use (#97). Adam moments exist only for ADAM/ADAMW, the momentum buffer only with momentum, the ePC adjoint only with ePC, and the mu cache only on the input layer. A 784-1000-1000-10 net at batch 500 drops from 85 MB to 48 MB with SGD and to 70 MB with Adam. Training results are bit-identical.
+- Breaking, FullPCN only: `set_optimizer("ADAM"/"ADAMW")`, `set_psi_optimizer(...)`, `set_use_momentum(True)` and `set_use_epc(True)` raise `RuntimeError` after `configure()` if the feature was off at `configure()`, because its buffers were never allocated. Pass them to `configure()` instead. Turning a feature off, and switching to SGD, always work.
+- Checkpoints from an SGD FullPCN no longer contain Adam moment tensors. An Adam checkpoint still loads into an SGD net (the moments are ignored); an SGD checkpoint cannot resume an Adam net.
+- `FullPCNetworkT` no longer reserves arena space for Adam state it keeps in host vectors, which was dead weight.
+
+- `FullPCLayer` uses the fused `FusedActivationDerivativeMultiplyFromPreact` kernel in place of a derivative pass followed by a multiply pass (4 sites). Results are bit-identical for tanh, sigmoid, ReLU and GELU across plain, iPC, momentum and residual runs.
+
+- The first settling step no longer recomputes `mu` that `ProjectForward()` just computed. `ProjectForward()` marks each layer's `mu` as fresh and the first `CalculateState()` reuses it. This covers FullPCNetwork(T), ConvPCNetwork(T), SimpleConvPCNetwork(T) and DiscriminativePCNetwork (so SequentialPCN). Results are bit-identical on 460 recorded arrays. Weight updates, state updates, feedback updates, clamping and resets clear the mark. DirectKPPCNetwork is left alone because its feedback update changes `W` between the projection and the first step, so that `mu` is not redundant.
+
+- `ConvolutionalPCN` and `SimpleConvolutionalPCN` now add the output layer `Convolution(0, 1, 1)` themselves when the architecture does not end with one. Before, a network without it built and trained without error but `predict` returned the last layer's input-shaped state. They also raise a `ValueError` at construction when a kernel is larger than its input, and `train_step`, `predict` and their `_with_projection` variants on both conv networks reject a wrongly sized `X` or `Y` instead of silently truncating it. A model file saved from a network that lacked the output layer no longer loads.
+
+- `SimplePCN.train_step` and `SequentialPCN.train_step` now run the C++ training step instead of a Python copy of the settling loop, which brings the denormal guard. Weights and `predict` outputs are bit-identical to before. The returned energy is now the last settling step's energy (`SimplePCN`) or the energy after the update (`SequentialPCN`), not a sum over all steps. `train_step` with `steps < 1` raises. `DiscriminativePCNetwork::TrainStep` now also updates precision, as `SequentialPCN` always did through Python.
+
+- Weight distribution strings (`dist=` on `configure()` and `randomize_weights()`, `distribution` on the C++ networks) are now validated. Only `"normal"`, `"normal(mean,std)"` and `"uniform(min,max)"` are accepted; anything else, including a bare `"uniform"` or a typo, raises `ValueError` (`std::invalid_argument` in C++). It used to fall back silently to the default normal initialization.
+
+- `FullPCN.predict()` (and `FullPCNetwork` / `FullPCNetworkT::Predict()`) now skips its settling loop unless bPC is on. The forward projection leaves every error at exactly zero, so the loop never changed the output (checked bit for bit across plain, momentum, ePC, cross-entropy, residual and muPC); `inference_steps` now has no effect in those modes and prediction costs one forward pass. `DKPPCN.predict()` and `GaussSeidelPCN.predict()` do the same. With `use_cross_entropy`, `DKPPCN.predict()` now returns the logits; it used to drift toward probabilities as `inference_steps` grew. Every `predict_with_projection()` and the templated and convolutional networks that project forward in `Predict` do the same. Plain `predict()` on `SimplePCN`, `SequentialPCN`, `ConvolutionalPCN` and `SimpleConvolutionalPCN` is unchanged: it starts from zero, so the settling loop computes the answer.
+
 - `deepity.load` and `deepity.resume` skip the initial weight randomization that the load overwrites, about halving the load time of a large model. A file without the training-only tensors still randomizes them.
 
 - `ModelIO::Save()` now writes a validated, aligned safetensors file atomically (temp file plus rename) with a BLAKE3 content hash (`deepity.content_blake3`), `deepity.format_version` and `deepity.kind` metadata, and tensor names `layers.{i}.weight|bias|psi`. `ModelIO::Load()` verifies the file (header limits, offsets, dtypes, hash) before reading, throws `SafeTensorsError` on a corrupt file, and still reads 0.1.0a8 and earlier files (`layer_{i}.W|b|Psi`).
@@ -90,6 +126,23 @@ earlier history.
 
 ### Fixed
 
+- Changing the learning rate (SGD), inference rate, precision rate, lambda or optimizer after the first step on a CUDA device was ignored by every network that records CUDA graphs, since those values are baked into the recorded kernels. Every network now has `invalidate_captured_graphs()`, and every rate and optimizer setter calls it, so the next step records again. `fit(decay_rate=...)` on a GPU was affected.
+- `FullPCN.train_step(..., inference_steps=0)` trained the lower layers on the previous batch's hidden errors, because `BeginBatch()` no longer zeroed them. With no settling steps it now does a full reset.
+- A rejected late `set_use_epc(True)` left the network's ePC flag on, so training afterwards wrote through an unallocated buffer. The flag is now set only after every layer accepts it.
+- `SimplePCNetworkT` with cross-entropy overwrote the clamped target with logits during training and never gave `Predict()` the logits readout. The readout moved into `Predict()`. All networks now share one `ReadOutLogits()` helper in `utils/LayerError.h` instead of ten copies.
+- `deepity.load()` refuses a `GaussSeidelPCN` file saved before the network got its terminal layer, instead of loading it and predicting through an untrained matrix. Retrain and save again. New files carry a `terminal_layer` marker.
+- `deepity.load()` no longer fails on a model file whose saved `dist` is not `"normal"`, `"normal(a,b)"` or `"uniform(a,b)"` (for example a bare `"uniform"`, which used to mean normal). It warns and uses `"normal"`. The `randomize_weights` docstrings list the accepted forms.
+- A `FullPCN.configure()` re-run that is rejected part-way (for example `optimizer="ADAM"` on an SGD build) now restores every setting it had already changed.
+- `DiscriminativePCNetwork::TrainStep` had three copies of the settle sequence. It now uses one `trainPass` lambda like the others.
+
+- CUDA errors are no longer swallowed (#102). The backend records the first CUDA error from any kernel launch, copy, memset, graph launch or sync, and `Synchronize()`, `CopyToHost()`, `CopyCounterToHost()` and `CopyCounterFromHost()` now throw it as `std::runtime_error` (a `RuntimeError` in Python), so an out-of-memory or illegal address no longer gives silently wrong results. A failed CUDA-graph capture clears any error recorded inside it, since the existing fallback to eager launches handles that case. Those four functions, `Tensor::CopyToHost` and `ResyncLogPrecision()` lost `noexcept`. Verified on an A100 with `tests/tCUDAErrorPropagationVerify.cpp`. Errors in `noexcept` functions (`Sum()`, the fused ops) are recorded and surface at the next sync or copy.
+
+- `SimplePCNetwork::TrainStepWithProjection` on a GPU skipped `ProjectForward()` when CUDA graph capture failed and it fell back to plain execution, so that call trained from zero beliefs while the captured and CPU paths projected. Found while merging the three copies of the settle sequence into one (#95). The same merge now covers `FullPCNetwork(T)` and the Simple, Conv, SimpleConv, Discriminative, GaussSeidel, DKP and FullConv networks; behavior is otherwise unchanged.
+
+- Random weight initialization no longer depends on the OpenMP thread count. The CPU backend drew one random stream per thread, so the same `seed` gave different weights on a 4-core laptop and a 48-core node. The buffer is now filled in fixed 4096-element chunks, each seeded from the seed and its chunk index. `tests/pyThreadCountSeedVerify.py` checks 1, 2, 3 and 7 threads. A given seed now produces different numbers than in earlier versions, so seeded results from before this change can't be reproduced.
+
+- `GaussSeidelPCN` had no terminal layer, so its last Linear's output width never existed: `predict` returned the previous layer's prediction (a hidden-width array) and `train_step` clamped `Y` into a buffer of the wrong width. It now adds the terminal layer like every other dense network, so `predict` returns the last Linear's output. `export_onnx` no longer drops the last layer for it, and `train_step`, `predict` and `train_step_with_projection` reject a wrongly sized `X` or `Y`. Results from earlier `GaussSeidelPCN` runs are not comparable.
+
 - `ModelIO::Load()` and `LoadCheckpoint()` silently skipped a tensor missing from the file, leaving random weights. They now throw, naming the tensor. (A file marked as an inference artifact may still lack Psi, and empty tensors are never written.)
 
 - `ModelIO::Save()` truncated every `Psi` tensor (DKP and FullPC feedback weights) whenever a layer's size differed from the next layer's: the state dict labeled Psi `[nextSize, terminal]` while the buffer is `[size, terminal]`, so rows were dropped and a resumed run loaded partly wrong feedback weights. Affects `DirectKPPCLayer`, `DirectKPPCLayerT`, `FullPCLayer` and `FullPCLayerT` (the last also staged too few Psi rows on the host). Files written by 0.1.0a8 and earlier still load; their missing rows keep the network's current values.
@@ -106,6 +159,12 @@ When cutting a release:
   3. Add a link reference at the bottom (see the pattern below)
   4. Bump the version in pyproject.toml to match
 -->
+
+## [0.1.0a8] - 2026-11-12
+
+### Added
+
+- Weight centering. It makes sure an activation is applied last, which clamps layers predictably. This adds some performance overhead, but may be worth it for constrained problems.
 
 ## [0.1.0a7] - 2026-11-09
 
@@ -129,7 +188,9 @@ When cutting a release:
 - Initial tracked release.
 -->
 
-[Unreleased]: https://github.com/Deepity-HQ/Deepity/compare/v0.1.0a7...HEAD
+[Unreleased]: https://github.com/Deepity-HQ/Deepity/compare/v0.1.0a9...HEAD
+[0.1.0a9]: https://github.com/Deepity-HQ/Deepity/compare/v0.1.0a8...v0.1.0a9
+[0.1.0a8]: https://github.com/Deepity-HQ/Deepity/compare/v0.1.0a7...v0.1.0a8
 [0.1.0a7]: https://github.com/Deepity-HQ/Deepity/compare/v0.1.0a6...v0.1.0a7
 
 ## Versioning

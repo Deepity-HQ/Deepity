@@ -1,3 +1,5 @@
+#include <deepity/utils/RandomizeDistribution.h>
+#include <deepity/utils/LayerError.h>
 #include <deepity/backend/Backend.h>
 #include <deepity/networks/ConvPCNetwork.h>
 #include <iostream>
@@ -45,6 +47,7 @@ void ConvPCNetwork::AddLayer(int inChannels, int outChannels, int inHeight, int 
 
 void ConvPCNetwork::SetOptimizer(OptimizerType opt) noexcept
 {
+  InvalidateCapturedGraphs();
   // Applied to every layer inside Compile() instead of immediately,
   // so it works even when called before any AddLayer().
   pendingOpt = opt;
@@ -82,8 +85,9 @@ void ConvPCNetwork::Compile()
 #endif
 }
 
-void ConvPCNetwork::RandomizeWeights(std::mt19937& rng, const char* distribution) noexcept
+void ConvPCNetwork::RandomizeWeights(std::mt19937& rng, const char* distribution)
 {
+  ValidateDistribution(distribution);
   for (auto& l : layers)
     l->RandomizeWeights(rng, distribution);
 }
@@ -139,21 +143,26 @@ float ConvPCNetwork::TrainStep(const std::vector<float>& x, const std::vector<fl
   Clamp(x);
   GetTerminalLayer()->ClampState(y);
 
+  auto trainPass = [&]()
+  {
+    for (int t = 0; t < inferenceSteps; ++t)
+    {
+      // needEnergy=false: ComputePrecisionWeightedErrorAndEnergy's
+      // synchronous GPU readback is illegal while this stream is
+      // being captured. The real energy read happens in the
+      // fresh, uncaptured call at the end of this function.
+      CalculateState(false);
+      UpdateState();
+    }
+    UpdateWeights();
+  };
+
   if (device == DeviceType::DEVICE_GPU)
   {
     if (!graphCaptured || capturedInferenceSteps != inferenceSteps)
     {
       backend->BeginGraphCapture();
-      for (int t = 0; t < inferenceSteps; ++t)
-      {
-        // needEnergy=false: ComputePrecisionWeightedErrorAndEnergy's
-        // synchronous GPU readback is illegal while this stream is
-        // being captured. The real energy read happens in the
-        // fresh, uncaptured call at the end of this function.
-        CalculateState(false);
-        UpdateState();
-      }
-      UpdateWeights();
+      trainPass();
       bool captureOk = backend->EndGraphCapture();
 
       if (captureOk)
@@ -191,22 +200,12 @@ float ConvPCNetwork::TrainStep(const std::vector<float>& x, const std::vector<fl
     }
     else
     {
-      for (int t = 0; t < inferenceSteps; ++t)
-      {
-        CalculateState(false);
-        UpdateState();
-      }
-      UpdateWeights();
+      trainPass();
     }
   }
   else
   {
-    for (int t = 0; t < inferenceSteps; ++t)
-    {
-      CalculateState(false);
-      UpdateState();
-    }
-    UpdateWeights();
+    trainPass();
   }
 
   // A fresh, uncaptured call: a value returned by a call made
@@ -233,6 +232,8 @@ std::vector<float> ConvPCNetwork::Predict(const std::vector<float>& x, int infer
       CalculateState(false);
       UpdateState();
     }
+    if (inferenceSteps > 0)
+      ReadOutLogits(layers, GetTerminalLayer(), *backend);
   };
 
   if (device == DeviceType::DEVICE_GPU)
@@ -282,6 +283,7 @@ void ConvPCNetwork::ProjectForward() noexcept
   for (size_t i = 0; i + 1 < layers.size(); ++i)
   {
     layers[i]->ComputeMuOnly();
+    layers[i]->MarkMuFresh(); // the first CalculateState() reuses this mu
 
     // Don't overwrite an already-clamped layer's target with a
     // forward-projected guess.
@@ -315,18 +317,23 @@ float ConvPCNetwork::TrainStepWithProjection(const std::vector<float>& x,
   // already uses.
   GetTerminalLayer()->ClampState(y);
 
+  auto trainPass = [&]()
+  {
+    ProjectForward();
+    for (int t = 0; t < inferenceSteps; ++t)
+    {
+      CalculateState(false);
+      UpdateState();
+    }
+    UpdateWeights();
+  };
+
   if (device == DeviceType::DEVICE_GPU)
   {
     if (!graphCapturedWithProjection || capturedInferenceStepsWithProjection != inferenceSteps)
     {
       backend->BeginGraphCapture();
-      ProjectForward();
-      for (int t = 0; t < inferenceSteps; ++t)
-      {
-        CalculateState(false);
-        UpdateState();
-      }
-      UpdateWeights();
+      trainPass();
       bool captureOk = backend->EndGraphCapture();
 
       if (captureOk)
@@ -354,24 +361,12 @@ float ConvPCNetwork::TrainStepWithProjection(const std::vector<float>& x,
     }
     else
     {
-      ProjectForward();
-      for (int t = 0; t < inferenceSteps; ++t)
-      {
-        CalculateState(false);
-        UpdateState();
-      }
-      UpdateWeights();
+      trainPass();
     }
   }
   else
   {
-    ProjectForward();
-    for (int t = 0; t < inferenceSteps; ++t)
-    {
-      CalculateState(false);
-      UpdateState();
-    }
-    UpdateWeights();
+    trainPass();
   }
 
   float finalEnergy = CalculateState();
@@ -385,6 +380,8 @@ std::vector<float> ConvPCNetwork::PredictWithProjection(const std::vector<float>
 {
   ResetState();
   Clamp(x);
+  // ProjectForward() leaves every error at exactly zero, so settling changes nothing.
+  inferenceSteps = 0;
 
   auto settleAndProject = [&]()
   {

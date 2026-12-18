@@ -2,6 +2,7 @@
 #include <deepity/backend/CPUBackend.h>
 #include <deepity/layers/GaussSeidelPCLayer.h>
 #include <deepity/utils/LayerBindHelpers.h>
+#include <deepity/utils/LayerError.h>
 #include <deepity/utils/RandomizeDistribution.h>
 
 namespace Deep
@@ -152,11 +153,8 @@ float GaussSeidelPCLayer::ComputeError(bool needEnergy) noexcept
     return 0.0f;
   }
 
-  if (needEnergy)
-    return backend->ComputeErrorAndEnergy(e, z, layerBelow->GetMu(), ownStateSize);
-
-  backend->ComputeError(e, z, layerBelow->GetMu(), ownStateSize);
-  return 0.0f;
+  return ComputeLayerError(*backend, useCrossEntropy, needEnergy, e, z, layerBelow->GetMu(), (size_t)batchSize,
+                           (size_t)size, rowEnergies);
 }
 
 void GaussSeidelPCLayer::UpdateWeights() noexcept
@@ -265,6 +263,8 @@ size_t GaussSeidelPCLayer::GetRequiredFloats() const noexcept
 
   total += pad16(own_state_size) * 2; // z, e
   total += pad16(own_state_size);     // dz_dt
+  if (nextSize == 0)
+    total += pad16(batchSize); // rowEnergies
 
   if (nextSize > 0)
   {
@@ -298,6 +298,11 @@ template <typename ArenaT> void GaussSeidelPCLayer::BindMemory(ArenaT& arena)
   ArenaZero<ArenaT>(backend.get(), z, own_state_size);
   ArenaZero<ArenaT>(backend.get(), e, own_state_size);
   ArenaZero<ArenaT>(backend.get(), dz_dt, own_state_size);
+  if (nextSize == 0)
+  {
+    rowEnergies = arena.AllocateFloats(batchSize);
+    ArenaZero<ArenaT>(backend.get(), rowEnergies, batchSize);
+  }
 
   if (nextSize > 0)
   {

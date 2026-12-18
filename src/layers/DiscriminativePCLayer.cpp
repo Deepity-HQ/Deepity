@@ -3,8 +3,10 @@
 #include <deepity/backend/CPUBackend.h>
 #include <deepity/layers/DiscriminativePCLayer.h>
 #include <deepity/utils/LayerBindHelpers.h>
+#include <deepity/utils/LayerError.h>
 #include <deepity/utils/Optimize.h>
 #include <deepity/utils/RandomizeDistribution.h>
+#include <utility>
 
 namespace Deep
 {
@@ -48,6 +50,7 @@ void DiscriminativePCLayer::SetLearningRate(float learningRate) noexcept
 void DiscriminativePCLayer::RandomizeWeights(std::mt19937& seedGenerator,
                                              const char* distribution) noexcept
 {
+  muFresh = false;
   if (nextSize == 0)
     return;
 
@@ -78,19 +81,22 @@ float DiscriminativePCLayer::CalculateState(bool needEnergy) noexcept
     if (needEnergy)
       totalEnergy = -0.5f * (float)batchSize * backend->Sum(log_p, size);
 
-    if (nextSize > 0)
+    if (nextSize > 0 && !std::exchange(muFresh, false))
       ComputeMuOnly();
     return totalEnergy;
   }
 
   float totalEnergy = 0.0f;
-  if (needEnergy)
+  if (useCrossEntropy)
+    totalEnergy = ComputeLayerError(*backend, true, needEnergy, e, z, layerBelow->mu, (size_t)batchSize,
+                                    (size_t)size, rowEnergies);
+  else if (needEnergy)
     totalEnergy =
         backend->ComputePrecisionWeightedErrorAndEnergy(e, z, layerBelow->mu, p, batchSize, size);
   else
     backend->ComputePrecisionWeightedError(e, z, layerBelow->mu, p, batchSize, size);
 
-  if (nextSize > 0)
+  if (nextSize > 0 && !std::exchange(muFresh, false))
     ComputeMuOnly();
 
   return totalEnergy;
@@ -142,6 +148,7 @@ void DiscriminativePCLayer::ComputeMuOnly() noexcept
 
 void DiscriminativePCLayer::UpdateState() noexcept
 {
+  muFresh = false;
   size_t N = (size_t)batchSize * size;
   size_t Nout = (size_t)batchSize * nextSize;
 
@@ -194,6 +201,7 @@ void DiscriminativePCLayer::UpdateState() noexcept
 
 void DiscriminativePCLayer::UpdateWeights() noexcept
 {
+  muFresh = false;
   if (layerAbove == nullptr || nextSize == 0)
     return;
 
@@ -274,9 +282,18 @@ void DiscriminativePCLayer::UpdateWeights() noexcept
   }
 }
 
+void DiscriminativePCLayer::SetCrossEntropy(bool enabled) noexcept
+{
+  useCrossEntropy = enabled;
+  if (!enabled || p == nullptr)
+    return;
+  backend->Fill(p, size, 1.0f);
+  backend->Zero(log_p, size);
+}
+
 void DiscriminativePCLayer::UpdatePrecision() noexcept
 {
-  if (layerBelow == nullptr)
+  if (layerBelow == nullptr || useCrossEntropy)
     return;
 
   backend->UpdatePrecisionFromError(p, log_p, e, batchSize, size, pr);
@@ -284,6 +301,7 @@ void DiscriminativePCLayer::UpdatePrecision() noexcept
 
 void DiscriminativePCLayer::ResetState() noexcept
 {
+  muFresh = false;
   backend->Zero(z, (size_t)batchSize * size);
 }
 
@@ -293,6 +311,7 @@ void DiscriminativePCLayer::ClampState(const std::vector<float>& inputData) noex
   backend->CopyFromHost(z, inputData.data(), copyFloats);
   isClamped = true;
   muCacheValid = false;
+  muFresh = false;
 }
 
 void DiscriminativePCLayer::UnclampState() noexcept
@@ -300,7 +319,7 @@ void DiscriminativePCLayer::UnclampState() noexcept
   isClamped = false;
 }
 
-void DiscriminativePCLayer::ResyncLogPrecision() noexcept
+void DiscriminativePCLayer::ResyncLogPrecision()
 {
   // Cold path (checkpoint load only), host round-trip, same
   // reasoning as ConvPCLayer::ResyncLogPrecision().
@@ -324,6 +343,8 @@ size_t DiscriminativePCLayer::GetRequiredFloats() const noexcept
   total += pad16(ownStateSize) * 3; // z, e, dz_dt
   total += pad16(ownStateSize);     // feedbackScratch
   total += pad16(size) * 2;         // p, log_p
+  if (nextSize == 0)
+    total += pad16(batchSize); // rowEnergies
 
   if (nextSize > 0)
   {
@@ -352,6 +373,11 @@ template <typename ArenaT> void DiscriminativePCLayer::BindMemory(ArenaT& arena)
   e = arena.AllocateFloats(ownStateSize);
   dz_dt = arena.AllocateFloats(ownStateSize);
   feedbackScratch = arena.AllocateFloats(ownStateSize);
+  if (nextSize == 0)
+  {
+    rowEnergies = arena.AllocateFloats(batchSize);
+    ArenaZero<ArenaT>(backend.get(), rowEnergies, batchSize);
+  }
   p = arena.AllocateFloats(size);
   log_p = arena.AllocateFloats(size);
 

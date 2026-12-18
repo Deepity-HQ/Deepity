@@ -1,4 +1,7 @@
 #pragma once
+#include <deepity/utils/DenormalGuard.h>
+#include <deepity/utils/LayerError.h>
+#include <deepity/utils/RandomizeDistribution.h>
 #include <algorithm>
 #include <cmath>
 #include <deepity/backend/BackendT.h>
@@ -6,12 +9,10 @@
 #include <deepity/utils/DeviceMemoryArena.h>
 #include <deepity/utils/MemoryArena.h>
 #include <memory>
-#include <pmmintrin.h>
 #include <random>
 #include <stdexcept>
 #include <string>
 #include <vector>
-#include <xmmintrin.h>
 
 /**
  * @file FullConvPCNetworkT.h
@@ -75,6 +76,7 @@ public:
 
   void RandomizeWeights(std::mt19937& rng, const char* distribution = "normal")
   {
+    ValidateDistribution(distribution);
     for (auto& l : layers)
       l->RandomizeWeights(rng, distribution);
   }
@@ -145,7 +147,7 @@ public:
 
     const T* adjointAbove = GetTerminalLayer()->GetErrors();
     bool firstHop = true;
-    for (size_t i = layers.size() - 2; i >= 1; --i)
+    for (int i = (int)layers.size() - 2; i >= 1; --i)
     {
       layers[i]->ComputeAdjoint(adjointAbove, firstHop ? AccumT(-1) : AccumT(1));
       firstHop = false;
@@ -237,6 +239,7 @@ public:
   AccumT TrainStep(const std::vector<T>& x, const std::vector<T>& y, int inferenceSteps = 1,
                    bool computeEnergy = true)
   {
+    DenormalGuard denormals;
     ResetState();
     Clamp(x);
     GetTerminalLayer()->ClampState(y);
@@ -309,8 +312,11 @@ public:
 
   std::vector<T> Predict(const std::vector<T>& x, int inferenceSteps)
   {
+    DenormalGuard denormals;
     ResetState();
     Clamp(x);
+    // ProjectForward() leaves every error at exactly zero, so settling changes nothing.
+    inferenceSteps = 0;
 
     FullConvPCLayerT<T, AccumT>* terminal = GetTerminalLayer();
 
@@ -322,13 +328,8 @@ public:
       else
         Step();
     }
-    if (terminal->GetCrossEntropy())
-    {
-      FullConvPCLayerT<T, AccumT>* below = layers[layers.size() - 2].get();
-      below->ComputeMuOnly();
-      size_t n = below->GetBatchSize() * below->GetOutputSize();
-      backend->Copy(terminal->GetBeliefs(), below->GetMu(), n);
-    }
+    if (inferenceSteps > 0)
+      ReadOutLogits(layers, terminal, *backend);
 
     const T* beliefs = terminal->GetBeliefs();
     size_t count = terminal->GetBatchSize() * terminal->GetInputSize();
@@ -350,11 +351,7 @@ public:
           std::to_string(layers.back()->GetInChannels()) + ").");
     }
 
-#pragma omp parallel
-    {
-      _MM_SET_FLUSH_ZERO_MODE(_MM_FLUSH_ZERO_ON);
-      _MM_SET_DENORMALS_ZERO_MODE(_MM_DENORMALS_ZERO_ON);
-    }
+    FlushDenormalsOnWorkers();
     size_t total_elements_needed = 0;
     for (auto& layer : layers)
       total_elements_needed += layer->GetRequiredElements();

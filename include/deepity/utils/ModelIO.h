@@ -109,7 +109,8 @@ inline bool IsPadded(const std::vector<size_t>& shape, size_t rowStride)
 /// @brief Stable on-disk name for a layer's state-dict entry ("W" becomes "weight", and so on).
 inline std::string TensorFileName(size_t layer, const std::string& name)
 {
-  std::string base = name == "W" ? "weight" : name == "b" ? "bias" : name == "Psi" ? "psi" : name;
+  std::string base = name == "W" ? "weight" : name == "b" ? "bias" : name == "Psi" ? "psi"
+                     : name == "Wd" ? "down_weight" : name == "bd" ? "down_bias" : name;
   return "layers." + std::to_string(layer) + "." + base;
 }
 

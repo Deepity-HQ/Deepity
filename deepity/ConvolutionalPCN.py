@@ -7,7 +7,7 @@ from ._backend import dy
 from ._serialization import ModelFileMixin
 from ._interop import InputArray, to_numpy
 from .layer import Activation, Convolution, Layer
-from .utils import _fit_with_progress
+from .utils import _fit_with_progress, _resolve_steps, _with_conv_sink
 
 
 class ConvolutionalPCN(ModelFileMixin, dy.ConvPCNetwork):
@@ -50,6 +50,7 @@ class ConvolutionalPCN(ModelFileMixin, dy.ConvPCNetwork):
         self._lambda: Optional[float] = None
 
         self._validate_architecture()
+        self.architecture = _with_conv_sink(self.architecture, self.input_shape, "ConvolutionalPCN")
 
         super().__init__(batch_size, device)  # pyright: ignore[reportCallIssue]
 
@@ -122,6 +123,7 @@ class ConvolutionalPCN(ModelFileMixin, dy.ConvPCNetwork):
         precision_rate: float = 0.0,
         lmbda: float = 1e-2,
         center_weights: bool = False,
+        use_cross_entropy: bool = False,
     ) -> "ConvolutionalPCN":
         """
         Configure and build the convolutional network. Must be called
@@ -132,7 +134,18 @@ class ConvolutionalPCN(ModelFileMixin, dy.ConvPCNetwork):
         @param precision_rate Learning rate for precision weighting.
         @param lmbda Regularization parameter.
         @param center_weights Re-center each layer's W rows after every weight update.
+        @param use_cross_entropy Use softmax cross-entropy error on the output layer. See set_use_cross_entropy().
         """
+        if self._learning_rate is not None:  # reconfigure: keep the layers and weights, apply the new settings
+            if not len(self.layers):
+                raise RuntimeError("configure() failed part-way earlier. Build a new network.")
+            self.set_learning_rate(learning_rate)
+            self.set_inference_rate(inference_rate)
+            self.set_precision_rate(precision_rate)
+            self.set_lambda(lmbda)
+            self.set_center_weights(center_weights)
+            self.set_use_cross_entropy(use_cross_entropy)
+            return self
         self._learning_rate = learning_rate
         self._inference_rate = inference_rate
         self._precision_rate = precision_rate
@@ -148,11 +161,12 @@ class ConvolutionalPCN(ModelFileMixin, dy.ConvPCNetwork):
             self.randomize_weights()
 
         self.set_center_weights(center_weights)
+        self.set_use_cross_entropy(use_cross_entropy)
 
         return self
 
     def _current_hyperparameters(self) -> dict:
-        return {"learning_rate": self._learning_rate, "inference_rate": self._inference_rate, "precision_rate": self._precision_rate, "lmbda": self._lambda, "center_weights": self._center_weights}
+        return {"learning_rate": self._learning_rate, "inference_rate": self._inference_rate, "precision_rate": self._precision_rate, "lmbda": self._lambda, "center_weights": self._center_weights, "use_cross_entropy": getattr(self, "_use_cross_entropy", False)}
 
     def _require_configured(self) -> None:
         if self._learning_rate is None:
@@ -161,12 +175,21 @@ class ConvolutionalPCN(ModelFileMixin, dy.ConvPCNetwork):
                 "Call net.configure(...) before training or prediction."
             )
 
+    def set_use_cross_entropy(self, enabled: bool) -> None:
+        """Use softmax cross-entropy error on the output layer: the error is target - softmax(output)
+        instead of target - output. Use it for classification. The layer's precision, if the class
+        has one, is held at 1 while it is on."""
+        self._require_configured()
+        super().set_use_cross_entropy(enabled)
+        self._use_cross_entropy = enabled
+
     def set_learning_rate(self, learning_rate: float) -> None:
         """Set the learning rate on every layer."""
         self._require_configured()
 
         for layer in self.layers:
             layer.set_learning_rate(learning_rate)
+        self.invalidate_captured_graphs()
 
         self._learning_rate = learning_rate
 
@@ -176,6 +199,7 @@ class ConvolutionalPCN(ModelFileMixin, dy.ConvPCNetwork):
 
         for layer in self.layers:
             layer.set_inference_rate(inference_rate)
+        self.invalidate_captured_graphs()
 
         self._inference_rate = inference_rate
 
@@ -185,6 +209,7 @@ class ConvolutionalPCN(ModelFileMixin, dy.ConvPCNetwork):
 
         for layer in self.layers:
             layer.set_precision_rate(precision_rate)
+        self.invalidate_captured_graphs()
 
         self._precision_rate = precision_rate
 
@@ -194,6 +219,7 @@ class ConvolutionalPCN(ModelFileMixin, dy.ConvPCNetwork):
 
         for layer in self.layers:
             layer.set_lambda(lmbda)
+        self.invalidate_captured_graphs()
 
         self._lambda = lmbda
 
@@ -274,8 +300,8 @@ class ConvolutionalPCN(ModelFileMixin, dy.ConvPCNetwork):
         X: InputArray,
         steps: int,
     ) -> npt.NDArray[np.float32]:
-        """Same as predict(), but initializes every layer's beliefs
-        via a forward projection pass first."""
+        """Same as predict(), but initializes every layer's beliefs via a forward projection
+        pass first. That pass is the whole answer, so `steps` has no effect."""
         self._require_configured()
 
         return np.asarray(
@@ -290,10 +316,13 @@ class ConvolutionalPCN(ModelFileMixin, dy.ConvPCNetwork):
         X: InputArray,
         Y: InputArray,
         epochs: int,
-        steps: int,
+        inference_steps: int = 1,
         initial_lr: Optional[float] = None,
         decay_rate: float = 1.0,
         shuffle: bool = True,
+        seed: Optional[int] = None,
+        verbose: bool = True,
+        steps: Optional[int] = None,
     ) -> "ConvolutionalPCN":
         """Train for multiple epochs over (X, Y), batching by
         `self.batch_size` and printing a progress bar."""
@@ -304,15 +333,18 @@ class ConvolutionalPCN(ModelFileMixin, dy.ConvPCNetwork):
                 raise RuntimeError("Learning rate has not been configured.")
             initial_lr = self._learning_rate
 
+        inference_steps = _resolve_steps(inference_steps, steps)
         _fit_with_progress(
             self,
             to_numpy(X, np.float32),
             to_numpy(Y, np.float32),
             epochs,
-            steps,
+            inference_steps,
             initial_lr,
             decay_rate,
             shuffle,
+            seed,
+            verbose,
         )
 
         return self
