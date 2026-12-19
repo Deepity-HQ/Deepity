@@ -83,8 +83,10 @@ except ImportError:
     torch = None
 if DEVICE != "cuda":
     print("SKIPPED: the torch check is for DEVICE=cuda")
-elif torch is None or not torch.cuda.is_available():
-    print("SKIPPED: torch with CUDA is not installed here (submit with INSTALL_TORCH=1 to add it)")
+elif torch is None:
+    print("SKIPPED: torch is not installed here (submit with INSTALL_TORCH=1 to add it)")
+elif not torch.cuda.is_available():
+    print(f"SKIPPED: torch {torch.__version__} is installed but sees no CUDA device (a CPU-only build?)")
 else:
     x, y = DATA[False]
     a = dp.FullPCN(*dense(), batch_size=8, device="cuda").configure(learning_rate=0.05, lmbda=0.0, seed=1)

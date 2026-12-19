@@ -44,7 +44,7 @@ uv run python tests/pyGpuCheckpointVerify.py || status=1
 
 # Optional: INSTALL_TORCH=1 sbatch tests/cuda_model_io.slurm adds torch so the CUDA-tensor check can run.
 if [ "${INSTALL_TORCH:-0}" = "1" ]; then
-  uv pip install torch || echo "torch did not install; the CUDA-tensor check will be skipped"
+  uv pip install --python "$UV_PROJECT_ENVIRONMENT/bin/python" torch || echo "torch did not install; the CUDA-tensor check will be skipped"
 fi
 
 echo "=== GPU beta checks (rate change after graph capture, torch CUDA tensors) ==="
