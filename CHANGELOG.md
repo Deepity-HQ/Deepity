@@ -12,6 +12,19 @@ earlier history.
 
 ## [Unreleased]
 
+## [0.1.0b1] - 2026-12-19
+
+First beta. No library code changed since 0.1.0a9; this release adds the GPU checks that were the last open gaps, and the beta classifier.
+
+### Added
+
+- `tests/pyGpuBetaVerify.py`, run by `tests/cuda_model_io.slurm`: on a GPU it trains until the CUDA graph is recorded, then checks that a changed learning rate takes effect (rate 0 leaves the weights alone, restoring it trains again) on all seven wrapper classes, and that torch CUDA tensors give the same `predict` and `train_step` results as numpy on `FullPCN`. The torch part needs `INSTALL_TORCH=1 sbatch tests/cuda_model_io.slurm`. Both checks passed on an A100 (CUDA 12.6 build, torch 2.16 with CUDA 13.2). The script skips itself without a GPU, and `DEEPITY_TEST_DEVICE=cpu` runs its logic on the CPU.
+
+### Known limits
+
+- On CUDA, `Sum()` and the fused ops record a failed call and raise at the next `Synchronize()` or host copy, not at the call.
+- After a CUDA error caught mid-`train_step`, the output layer can stay clamped to the last targets. Build a new network before predicting again.
+
 ## [0.1.0a9] - 2026-12-17
 
 ### Added
@@ -188,7 +201,8 @@ When cutting a release:
 - Initial tracked release.
 -->
 
-[Unreleased]: https://github.com/Deepity-HQ/Deepity/compare/v0.1.0a9...HEAD
+[Unreleased]: https://github.com/Deepity-HQ/Deepity/compare/v0.1.0b1...HEAD
+[0.1.0b1]: https://github.com/Deepity-HQ/Deepity/compare/v0.1.0a9...v0.1.0b1
 [0.1.0a9]: https://github.com/Deepity-HQ/Deepity/compare/v0.1.0a8...v0.1.0a9
 [0.1.0a8]: https://github.com/Deepity-HQ/Deepity/compare/v0.1.0a7...v0.1.0a8
 [0.1.0a7]: https://github.com/Deepity-HQ/Deepity/compare/v0.1.0a6...v0.1.0a7
