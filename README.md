@@ -86,10 +86,16 @@ uv add "pydeepity[cuda]"
 # or: pip install "pydeepity[cuda]"
 ```
 
-This is an early pre-release -- the CPU engine itself is well-tested (see
+This is a beta. The CPU engine is well-tested (see
 [Performance & Benchmarks](#performance--benchmarks) below); the CUDA
 backend is newer and some edge cases are still being worked through; see
 [Architecture & Roadmap](#architecture--roadmap).
+
+**What to expect from a beta:** the Python API (the network classes, `configure()`, `fit()`,
+`save()` and `load()`) is meant to stay stable. A breaking change is announced with a deprecation
+warning one release earlier, and model files keep loading across releases (they carry a
+`deepity.format_version`). The C++ headers and the CUDA backend may still change between betas.
+[CHANGELOG.md](CHANGELOG.md) lists what changed in each release.
 
 **From source** (to customize the build, or target a platform the prebuilt
 wheels don't cover): you'll need CMake 3.21+, Ninja, a C++20 compiler,
