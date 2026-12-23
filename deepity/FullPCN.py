@@ -278,6 +278,7 @@ class FullPCN:
         seed: Optional[int] = None,
         dist: str = "normal",
         center_weights: bool = False,
+        feedback_through_optimizer: bool = False,
     ) -> "FullPCN":
         """
         Configure and initialize the network.
@@ -329,6 +330,12 @@ class FullPCN:
 
         center_weights:
             Re-center each layer's W rows after every weight update.
+
+        feedback_through_optimizer:
+            Experimental. By default the hidden layers' W takes a plain SGD step at feedback_rate from the
+            direct-feedback error, whatever `optimizer` is, and their biases never train. When on, that error
+            goes through the configured optimizer at learning_rate and trains the biases too, and
+            feedback_rate drives Psi only. CPU only, and not combinable with use_ipc.
         """
         if not self._configured and len(self.layers):  # a failed first attempt leaves its layers behind
             raise RuntimeError("configure() failed part-way earlier. Build a new network.")
@@ -354,6 +361,7 @@ class FullPCN:
             )
             try:
                 self._apply_settings(new)
+                self._set_feedback_through_optimizer(feedback_through_optimizer)
             except Exception:
                 self._apply_settings(old)  # a setting this build cannot take (e.g. ADAM on an SGD build): undo the rest
                 raise
@@ -365,6 +373,9 @@ class FullPCN:
                 raise ValueError(
                     "use_bpc cannot combine with use_mu_pc_scaling, use_residual_connections, use_epc or use_cross_entropy."
                 )
+
+        if feedback_through_optimizer and (self.device != "cpu" or use_ipc):
+            raise ValueError("feedback_through_optimizer needs device='cpu' and use_ipc=False.")
 
         self._learning_rate = learning_rate
         self._inference_rate = inference_rate
@@ -399,11 +410,13 @@ class FullPCN:
         if not getattr(self, "_defer_randomize", False):  # set by dp.load, which overwrites every weight
             self.randomize_weights(seed=seed, dist=dist)
 
+        self._flags = {}
+        self._set_feedback_through_optimizer(feedback_through_optimizer)  # before _configured: a bad setting leaves no half-built network
         self._configured = True
 
         self._impl.set_center_weights(center_weights)
 
-        self._flags = {
+        self._flags.update({
             "use_mu_pc_scaling": use_mu_pc_scaling,
             "use_residual_connections": use_residual_connections,
             "use_ipc": use_ipc,
@@ -417,9 +430,17 @@ class FullPCN:
             "bpc_input_activation": bpc_input_activation,
             "dist": dist,
             "center_weights": center_weights,
-        }
+        })
 
         return self
+
+    def _set_feedback_through_optimizer(self, enabled: bool) -> None:
+        """Turn the option on or off. The flag is only stored when on, so existing model files stay as they were."""
+        self._impl.set_feedback_through_optimizer(enabled)
+        if enabled:
+            self._flags["feedback_through_optimizer"] = True
+        else:
+            self._flags.pop("feedback_through_optimizer", None)
 
     def _require_configured(self) -> None:
         if not self._configured:

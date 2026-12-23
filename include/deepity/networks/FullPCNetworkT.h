@@ -597,10 +597,32 @@ public:
     }
   }
 
-  void SetUseIPC(bool enabled) noexcept
+  void SetUseIPC(bool enabled)
   {
+    if (enabled && feedbackThroughOptimizer)
+      throw std::invalid_argument("FullPCNetworkT::SetUseIPC(): not compatible with feedback_through_optimizer.");
     useIPC = enabled;
     InvalidateCapturedGraphs();
+  }
+
+  /// @brief Experimental. Trains the hidden layers' W and b from the direct-feedback error through the
+  /// configured optimizer at the learning rate, instead of a plain SGD step at the feedback rate (which
+  /// then drives Psi only). Off by default. CPU only, and not combinable with iPC.
+  void SetFeedbackThroughOptimizer(bool enabled)
+  {
+    if (enabled && useIPC)
+      throw std::invalid_argument("FullPCNetworkT::SetFeedbackThroughOptimizer(): not compatible with iPC.");
+    if (enabled && device != DeviceType::DEVICE_CPU)
+      throw std::invalid_argument("FullPCNetworkT::SetFeedbackThroughOptimizer(): CPU only for now.");
+    for (auto& layer : layers)
+      layer->SetFeedbackThroughOptimizer(enabled);
+    feedbackThroughOptimizer = enabled;
+    graphCaptured = false;
+  }
+  /// @brief Returns whether the direct-feedback error trains W and b through the optimizer.
+  bool GetFeedbackThroughOptimizer() const noexcept
+  {
+    return feedbackThroughOptimizer;
   }
 
   /// @throws std::logic_error if enabled after a Compile() that had it off.
@@ -662,6 +684,7 @@ private:
   ActivationType bpcInputActivation = ActivationType::TANH;
 
   bool centerWeights = false;
+  bool feedbackThroughOptimizer = false; ///< See SetFeedbackThroughOptimizer().
   bool graphCaptured = false;
   int capturedInferenceSteps = -1;
 
