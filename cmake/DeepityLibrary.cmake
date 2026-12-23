@@ -29,6 +29,8 @@ set(DEEPITY_SOURCES
     src/backend/Tensor.cpp
     src/layers/FullPCLayerT.cpp
     src/graph/GraphModel.cpp
+    src/graph/BuiltinRules.cpp
+    src/graph/GraphIO.cpp
     src/layers/SimplePCLayerT.cpp
     src/layers/GaussSeidelPCLayerT.cpp
     src/layers/DirectKPPCLayerT.cpp

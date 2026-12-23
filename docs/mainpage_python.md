@@ -30,9 +30,6 @@ for _ in range(1500):
 print(net.predict(X, inference_steps=150))
 ```
 
-More complete, runnable examples live in `examples/` (e.g. `examples/xor.py`,
-`examples/train_mnist_deep.py`).
-
 @section py_networks Networks
 
 Each class wraps a templated C++ network and exposes a common

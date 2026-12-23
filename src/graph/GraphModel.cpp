@@ -1,7 +1,9 @@
 #include <algorithm>
 #include <cstdint>
-#include <deepity/backend/CPUBackendT.h>
+#include <deque>
+#include <deepity/backend/BackendT.h>
 #include <deepity/graph/GraphModel.h>
+#include <deepity/graph/Lowering.h>
 #include <deepity/utils/DenormalGuard.h>
 #include <deepity/utils/Optimize.h>
 #include <stdexcept>
@@ -11,52 +13,7 @@ namespace Deep::graph
 
 namespace
 {
-using Backend = CPUBackendT<float, float>;
-
-enum class OpKind
-{
-  Zero,
-  Copy,
-  MatMul,
-  AddBias,
-  Act,
-  ActDeriv,
-  Mul,
-  Axpy,
-  Scale,
-  Error,
-  ErrorCE,
-  SumRows,
-  IncCounter,
-  Adam,
-  AdamW
-};
-
-struct Op
-{
-  OpKind kind = OpKind::Zero;
-  float* dst = nullptr;
-  float* a = nullptr;
-  float* b = nullptr;
-  float* c = nullptr;
-  size_t n = 0;
-  int M = 0, N = 0, K = 0;
-  bool tA = false, tB = false;
-  float beta = 0.0f;
-  ActivationType act = ActivationType::LINEAR;
-  const float* scalar = nullptr;
-  float c0 = 1.0f, c1 = 0.0f;
-  const float* guard = nullptr;
-  const float* guard2 = nullptr;
-  const float* decay = nullptr;
-  int* counter = nullptr;
-  bool skipFirst = false;
-
-  float Coef() const noexcept
-  {
-    return scalar ? c0 + c1 * *scalar : c0;
-  }
-};
+using Backend = IComputeBackendT<float, float>;
 
 size_t Product(const std::vector<size_t>& shape)
 {
@@ -152,26 +109,46 @@ void Run(Backend& be, const std::vector<Op>& ops, bool first)
       be.IncrementCounter(op.counter);
       break;
     case OpKind::Adam:
-      be.AdamStep(op.dst, op.a, op.b, op.c, op.n, op.counter, op.scalar);
+      be.AdamStep(op.dst, op.a, op.b, op.c, op.n, op.counter, op.scalarDev);
       break;
     case OpKind::AdamW:
-      be.AdamWStep(op.dst, op.a, op.b, op.c, op.n, op.counter, op.scalar, *op.decay);
+      be.AdamWStep(op.dst, op.a, op.b, op.c, op.n, op.counter, op.scalarDev, *op.decay);
       break;
     }
   }
 }
 } // namespace
 
+namespace
+{
+constexpr uintptr_t kFakeBase = uintptr_t(1) << 40;
+constexpr size_t kTempRegion = size_t(1) << 32;
+constexpr size_t kAlign = 16;
+
+float* Fake(size_t offset)
+{
+  return reinterpret_cast<float*>(kFakeBase + offset * sizeof(float));
+}
+
+size_t FakeOffset(const float* p)
+{
+  return (reinterpret_cast<uintptr_t>(p) - kFakeBase) / sizeof(float);
+}
+} // namespace
+
 struct GraphModel::Impl
 {
-  Backend backend;
+  std::unique_ptr<Backend> backend;
+  DeviceType device = DeviceType::DEVICE_CPU;
+  std::map<std::string, float*> scalarDev;
+  std::vector<std::pair<float*, int>> identities;
   size_t batch = 0;
   float* arena = nullptr;
   GraphSpec spec;
   std::map<std::string, float> scalars;
   std::map<std::string, float*> param;
   std::map<std::string, size_t> paramSize;
-  std::vector<float*> z, e, mu, pre, mW, vW, mB, vB, proj, mPsi, vPsi;
+  std::vector<float*> z, e, mu, pre;
   size_t persistentElems = 0;
   struct TempBuf
   {
@@ -180,18 +157,42 @@ struct GraphModel::Impl
   std::vector<TempBuf> temps;
   size_t tempVirtual = 0;
   size_t tempPlannedElems = 0;
-  std::vector<int> counters;
-  std::vector<const WeightRule*> ruleOf;
-  std::vector<Op> reset, project, terminalError, settle, feedback, update;
+  std::map<std::string, int*> counterOf;
+  std::map<std::string, std::pair<float*, size_t>> slots;
+  std::map<std::string, float*> shared;
+  std::vector<Op> reset, project, terminalError, settle, feedback, update, seat;
+  struct Job
+  {
+    int every;
+    std::vector<Op> ops;
+  };
+  std::deque<Job> jobs;
+  size_t steps = 0;
+  int n = 0;
+  int pc = 0;
+  std::vector<std::vector<int>> inEdges, outEdges;
+  std::vector<int> order;
+  std::vector<float*> prev;
+  std::map<int, std::vector<int>> temporalInto;
+  std::vector<Op> carry, resetStream;
+  bool updatesInside = false;
+  bool fullReset = false;
   CompileReport report;
 
   void Layout();
-  float* Temp(size_t elems);
+  void Normalize();
+  void Validate();
+  void Compile();
+  void Summarize();
   void Plan();
   float* Remap(float* p) const;
+  std::vector<Op>& Program(Phase phase);
   std::vector<std::vector<Op>*> Programs();
-  void Validate() const;
-  void Compile();
+  /// Appends the prediction of state `s` from its in-edges, then its activation.
+  void Forward(std::vector<Op>& v, int s, bool skipFirst);
+  bool Cached(int s) const;
+  float* Temp(size_t elems);
+  float* Persistent(size_t elems);
   const float* Scalar(const std::string& name) const;
   size_t Width(int state) const
   {
@@ -213,112 +214,248 @@ const float* GraphModel::Impl::Scalar(const std::string& name) const
   return &it->second;
 }
 
-void GraphModel::Impl::Validate() const
+void GraphModel::Impl::Normalize()
 {
-  const size_t n = spec.edges.size();
-  if (n == 0 || spec.states.size() != n + 1)
-    throw std::invalid_argument("GraphModel: expected a chain, one more state than edges");
+  std::vector<int> order(spec.edges.size());
+  for (size_t i = 0; i < order.size(); ++i)
+    order[i] = (int)i;
+  std::stable_partition(order.begin(), order.end(), [&](int i) { return !spec.edges[i].temporal; });
+  std::vector<int> newIndex(order.size());
+  std::vector<EdgeSpec> sorted;
+  for (size_t k = 0; k < order.size(); ++k)
+  {
+    newIndex[order[k]] = (int)k;
+    sorted.push_back(spec.edges[order[k]]);
+  }
+  spec.edges = sorted;
+  for (WeightRule& r : spec.weightRules)
+    if (r.edge >= 0 && r.edge < (int)newIndex.size())
+      r.edge = newIndex[r.edge];
+  pc = (int)std::count_if(spec.edges.begin(), spec.edges.end(), [](const EdgeSpec& e) { return !e.temporal; });
+  n = (int)spec.states.size() - 1;
+  for (int k = pc; k < (int)spec.edges.size(); ++k)
+    temporalInto[spec.edges[k].dst].push_back(k);
+}
+
+void GraphModel::Impl::Validate()
+{
+  if (n < 1)
+    throw std::invalid_argument("GraphModel: a model needs an input and a terminal state");
   if (spec.states.front().role != Role::Input || spec.states.back().role != Role::Terminal)
     throw std::invalid_argument(
         "GraphModel: the first state must be the input, the last the terminal");
-  for (size_t i = 0; i < n; ++i)
+  for (int s = 1; s < n; ++s)
+    if (spec.states[s].role != Role::Hidden)
+      throw std::invalid_argument("GraphModel: only the first state is an input and only the last a terminal");
+  for (size_t k = pc; k < spec.edges.size(); ++k)
+  {
+    const EdgeSpec& ed = spec.edges[k];
+    auto w = spec.params.find(ed.W);
+    if (ed.dst < 1 || ed.dst >= n || ed.src < 0 || ed.src >= n || !ed.b.empty() || ed.residual ||
+        w == spec.params.end() || Product(w->second) != Width(ed.src) * Width(ed.dst))
+      throw std::invalid_argument("GraphModel: a temporal edge must run into a hidden state, take no "
+                                  "bias, and have a [dst, src] weight");
+  }
+  inEdges.assign(n + 1, {});
+  outEdges.assign(n + 1, {});
+  for (int i = 0; i < pc; ++i)
   {
     const EdgeSpec& ed = spec.edges[i];
-    if (ed.src != (int)i || ed.dst != (int)i + 1)
-      throw std::invalid_argument("GraphModel: edge " + std::to_string(i) + " must run state " +
-                                  std::to_string(i) + " to " + std::to_string(i + 1));
+    const std::string name = "edge " + std::to_string(i);
+    if (ed.src < 0 || ed.src >= n || ed.dst < 1 || ed.dst > n || ed.src == ed.dst)
+      throw std::invalid_argument("GraphModel: " + name + " must run from the input or a hidden state into a hidden or terminal state");
     if (ed.b.empty())
-      throw std::invalid_argument("GraphModel: edge " + std::to_string(i) + " needs a bias");
+      throw std::invalid_argument("GraphModel: " + name + " needs a bias");
+    if (ed.residual && Width(ed.src) != Width(ed.dst))
+      throw std::invalid_argument("GraphModel: a residual edge needs equal widths");
     auto w = spec.params.find(ed.W);
     auto b = spec.params.find(ed.b);
     if (w == spec.params.end() || b == spec.params.end())
-      throw std::invalid_argument("GraphModel: edge " + std::to_string(i) +
-                                  " names a missing param");
+      throw std::invalid_argument("GraphModel: " + name + " names a missing param");
     if (Product(w->second) != Width(ed.src) * Width(ed.dst) || Product(b->second) != Width(ed.dst))
-      throw std::invalid_argument("GraphModel: edge " + std::to_string(i) +
-                                  " has wrongly sized params");
+      throw std::invalid_argument("GraphModel: " + name + " has wrongly sized params");
+    inEdges[ed.dst].push_back(i);
+    outEdges[ed.src].push_back(i);
   }
-}
-
-constexpr uintptr_t kFakeBase = uintptr_t(1) << 40;
-
-float* Fake(size_t offset)
-{
-  return reinterpret_cast<float*>(kFakeBase + offset * sizeof(float));
-}
-
-size_t FakeOffset(const float* p)
-{
-  return (reinterpret_cast<uintptr_t>(p) - kFakeBase) / sizeof(float);
+  std::vector<int> waiting(n + 1, 0);
+  for (int s = 1; s <= n; ++s)
+  {
+    if (inEdges[s].empty())
+      throw std::invalid_argument("GraphModel: state " + spec.states[s].name + " has nothing predicting it");
+    waiting[s] = (int)inEdges[s].size();
+  }
+  order.clear();
+  std::vector<int> ready;
+  for (int i : outEdges[0])
+    if (--waiting[spec.edges[i].dst] == 0)
+      ready.push_back(spec.edges[i].dst);
+  while (!ready.empty())
+  {
+    const int s = ready.back();
+    ready.pop_back();
+    order.push_back(s);
+    for (int i : outEdges[s])
+      if (--waiting[spec.edges[i].dst] == 0)
+        ready.push_back(spec.edges[i].dst);
+  }
+  if ((int)order.size() != n)
+    throw std::invalid_argument("GraphModel: the predict edges contain a cycle, or a state is not reached from the input");
 }
 
 void GraphModel::Impl::Layout()
 {
-  size_t offset = 0;
-  auto carve = [&](size_t count)
-  {
-    float* p = Fake(offset);
-    offset += count;
-    return p;
-  };
-  const bool adam = std::any_of(spec.weightRules.begin(),
-                                spec.weightRules.end(),
-                                [](const WeightRule& r) { return r.opt.kind != OptKind::SGD; });
-
   for (size_t s = 0; s < spec.states.size(); ++s)
   {
-    z.push_back(carve(Elems((int)s)));
-    e.push_back(carve(Elems((int)s)));
+    z.push_back(Persistent(Elems((int)s)));
+    e.push_back(Persistent(Elems((int)s)));
   }
-  for (const EdgeSpec& ed : spec.edges)
+  mu.push_back(nullptr);
+  pre.push_back(nullptr);
+  for (int s = 1; s <= n; ++s)
   {
-    mu.push_back(carve(Elems(ed.dst)));
-    pre.push_back(carve(Elems(ed.dst)));
+    mu.push_back(Persistent(Elems(s)));
+    pre.push_back(Persistent(Elems(s)));
   }
+  prev.assign(spec.states.size(), nullptr);
+  for (size_t k = pc; k < spec.edges.size(); ++k)
+    if (!prev[spec.edges[k].src])
+    {
+      const int src = spec.edges[k].src;
+      prev[src] = Persistent(Elems(src));
+      slots["state/" + spec.states[src].name] = {prev[src], Elems(src)};
+    }
+  std::map<std::string, std::string> aliases;
+  for (const PsiRule& r : spec.psiRules)
+    if (const auto& hook = Registry::Instance().PsiTarget(r.target).aliasOf)
+      if (std::string of = hook(r); !of.empty())
+        aliases[r.param] = of;
+  for (const auto& [name, value] : scalars)
+    scalarDev[name] = Persistent(1);
   for (const auto& [name, shape] : spec.params)
   {
     paramSize[name] = Product(shape);
-    param[name] = carve(paramSize[name]);
+    if (!aliases.count(name))
+      param[name] = Persistent(paramSize[name]);
   }
-  if (adam)
-    for (const EdgeSpec& ed : spec.edges)
-    {
-      mW.push_back(carve(paramSize.at(ed.W)));
-      vW.push_back(carve(paramSize.at(ed.W)));
-      mB.push_back(carve(paramSize.at(ed.b)));
-      vB.push_back(carve(paramSize.at(ed.b)));
-    }
-  for (const PsiRule& r : spec.psiRules)
+  for (const auto& [name, of] : aliases)
   {
-    const bool moments = r.opt.kind != OptKind::SGD;
-    mPsi.push_back(moments ? carve(paramSize.at(r.param)) : nullptr);
-    vPsi.push_back(moments ? carve(paramSize.at(r.param)) : nullptr);
+    auto target = spec.params.find(of);
+    if (target == spec.params.end() || aliases.count(of) || target->second != spec.params.at(name))
+      throw std::invalid_argument("GraphModel: " + name + " cannot share storage with " + of);
+    param[name] = param.at(of);
   }
-  persistentElems = offset;
-  report.persistentBytes = offset * sizeof(float);
+}
+
+float* GraphModel::Impl::Persistent(size_t elems)
+{
+  float* p = Fake(persistentElems);
+  persistentElems += elems;
+  return p;
 }
 
 float* GraphModel::Impl::Temp(size_t elems)
 {
-  temps.push_back({persistentElems + tempVirtual, elems, SIZE_MAX, 0, 0});
+  temps.push_back({kTempRegion + tempVirtual, elems, SIZE_MAX, 0, 0});
   tempVirtual += elems;
   return Fake(temps.back().offset);
 }
 
+std::vector<Op>& GraphModel::Impl::Program(Phase phase)
+{
+  switch (phase)
+  {
+  case Phase::Reset:
+    return reset;
+  case Phase::Project:
+    return project;
+  case Phase::TerminalError:
+    return terminalError;
+  case Phase::Settle:
+    return settle;
+  case Phase::Feedback:
+    return feedback;
+  case Phase::Update:
+    return update;
+  case Phase::Seat:
+    return seat;
+  case Phase::Periodic:
+    return jobs.back().ops;
+  }
+  return update;
+}
+
 std::vector<std::vector<Op>*> GraphModel::Impl::Programs()
 {
-  return {&reset, &project, &terminalError, &settle, &feedback, &update};
+  std::vector<std::vector<Op>*> all{&reset, &project, &terminalError, &settle, &feedback, &update, &seat, &carry, &resetStream};
+  for (Job& j : jobs)
+    all.push_back(&j.ops);
+  return all;
+}
+
+bool GraphModel::Impl::Cached(int s) const
+{
+  if (temporalInto.count(s))
+    return false;
+  return std::all_of(inEdges[s].begin(), inEdges[s].end(), [&](int i) { return spec.edges[i].src == 0; });
+}
+
+void GraphModel::Impl::Forward(std::vector<Op>& v, int s, bool skipFirst)
+{
+  const int B = (int)batch;
+  const int outW = (int)Width(s);
+  const size_t first = v.size();
+  bool firstTerm = true;
+  auto product = [&](float* src, const std::string& W, size_t srcWidth)
+  {
+    v.emplace_back();
+    Op& mm = v.back();
+    mm.kind = OpKind::MatMul, mm.tB = true, mm.beta = firstTerm ? 0.0f : 1.0f;
+    mm.M = B, mm.N = outW, mm.K = (int)srcWidth;
+    mm.a = src, mm.b = param.at(W), mm.dst = mu[s];
+    firstTerm = false;
+  };
+  for (int i : inEdges[s])
+    product(z[spec.edges[i].src], spec.edges[i].W, Width(spec.edges[i].src));
+  if (auto t = temporalInto.find(s); t != temporalInto.end())
+    for (int k : t->second)
+      product(prev[spec.edges[k].src], spec.edges[k].W, Width(spec.edges[k].src));
+  for (int i : inEdges[s])
+  {
+    v.emplace_back();
+    Op& bias = v.back();
+    bias.kind = OpKind::AddBias;
+    bias.dst = mu[s], bias.a = param.at(spec.edges[i].b), bias.M = B, bias.n = outW;
+  }
+  v.emplace_back();
+  Op& cp = v.back();
+  cp.kind = OpKind::Copy;
+  cp.dst = pre[s], cp.a = mu[s], cp.n = Elems(s);
+  v.emplace_back();
+  Op& act = v.back();
+  act.kind = OpKind::Act;
+  act.dst = mu[s], act.n = Elems(s), act.act = spec.states[s].act;
+  for (int i : inEdges[s])
+    if (spec.edges[i].residual)
+    {
+      v.emplace_back();
+      Op& skip = v.back();
+      skip.kind = OpKind::Axpy;
+      skip.dst = mu[s], skip.a = z[spec.edges[i].src], skip.n = Elems(s);
+    }
+  if (skipFirst)
+    for (size_t k = first; k < v.size(); ++k)
+      v[k].skipFirst = true;
 }
 
 void GraphModel::Impl::Plan()
 {
   auto find = [&](const float* p) -> TempBuf*
   {
-    if (!p || FakeOffset(p) < persistentElems)
+    if (!p || FakeOffset(p) < kTempRegion)
       return nullptr;
     const size_t off = FakeOffset(p);
-    auto it = std::upper_bound(temps.begin(), temps.end(), off,
-                               [](size_t v, const TempBuf& t) { return v < t.offset; });
+    auto it = std::upper_bound(
+        temps.begin(), temps.end(), off, [](size_t v, const TempBuf& t) { return v < t.offset; });
     return it == temps.begin() ? nullptr : &*(it - 1);
   };
   size_t clock = 0;
@@ -339,7 +476,6 @@ void GraphModel::Impl::Plan()
     if (t.first != SIZE_MAX)
       order.push_back(&t);
   std::sort(order.begin(), order.end(), [](const TempBuf* x, const TempBuf* y) { return x->first < y->first; });
-  constexpr size_t kAlign = 16;
   std::vector<TempBuf*> placed;
   size_t planned = 0;
   for (TempBuf* t : order)
@@ -360,6 +496,7 @@ void GraphModel::Impl::Plan()
     placed.push_back(t);
     planned = std::max(planned, at + t->size);
   }
+  report.persistentBytes = persistentElems * sizeof(float);
   report.tempBytes = planned * sizeof(float);
   report.tempBytesUnshared = 0;
   for (const TempBuf& t : temps)
@@ -373,282 +510,416 @@ float* GraphModel::Impl::Remap(float* p) const
   if (!p)
     return nullptr;
   const size_t off = FakeOffset(p);
-  if (off < persistentElems)
+  if (off < kTempRegion)
     return arena + off;
-  auto it = std::upper_bound(temps.begin(), temps.end(), off,
-                             [](size_t v, const TempBuf& t) { return v < t.offset; });
+  auto it = std::upper_bound(
+      temps.begin(), temps.end(), off, [](size_t v, const TempBuf& t) { return v < t.offset; });
   const TempBuf& t = *(it - 1);
   return arena + persistentElems + t.planned + (off - t.offset);
 }
 
+Op& Builder::Emit(Phase phase, OpKind kind)
+{
+  auto& v = m.Program(phase);
+  v.emplace_back();
+  v.back().kind = kind;
+  return v.back();
+}
+
+size_t Builder::Mark(Phase phase) const
+{
+  return m.Program(phase).size();
+}
+
+void Builder::BeginJob(int every)
+{
+  m.jobs.push_back({every, {}});
+}
+
+void Builder::Guard(Phase phase, size_t from, const float* scalar)
+{
+  auto& v = m.Program(phase);
+  for (size_t k = from; k < v.size(); ++k)
+    v[k].guard = scalar;
+}
+
+void Builder::TerminalError(Phase phase)
+{
+  const int n = Terminal();
+  const StateSpec& t = m.spec.states[n];
+  Op& er = Emit(phase, t.crossEntropy ? OpKind::ErrorCE : OpKind::Error);
+  er.dst = m.e[n], er.a = m.z[n], er.b = m.mu[n], er.n = m.Elems(n), er.M = (int)m.batch;
+  er.N = (int)t.width;
+}
+
+void Builder::Forward(Phase phase, int state, bool skipFirst)
+{
+  m.Forward(m.Program(phase), state, skipFirst);
+}
+
+float* Builder::Temp(size_t elems)
+{
+  return m.Temp(elems);
+}
+
+const float* Builder::ScalarDevice(const std::string& name) const
+{
+  return name.empty() ? nullptr : m.scalarDev.at(name);
+}
+
+float* Builder::Identity(int size)
+{
+  float* p = m.Persistent((size_t)size * size);
+  m.identities.push_back({p, size});
+  return p;
+}
+
+float* Builder::Persistent(size_t elems)
+{
+  return m.Persistent(elems);
+}
+
+float* Builder::Slot(const std::string& name, size_t elems)
+{
+  if (m.slots.count(name))
+    throw std::invalid_argument("GraphModel: two optimizer buffers are both named " + name);
+  float* p = m.Persistent(elems);
+  m.slots[name] = {p, elems};
+  return p;
+}
+
+int* Builder::Counter(const std::string& name)
+{
+  int* counter = reinterpret_cast<int*>(m.Persistent(1));
+  m.counterOf[name] = counter;
+  return counter;
+}
+
+float*& Builder::Shared(const std::string& key)
+{
+  return m.shared[key];
+}
+
+const float* Builder::Scalar(const std::string& name) const
+{
+  return m.Scalar(name);
+}
+
+const GraphSpec& Builder::Spec() const
+{
+  return m.spec;
+}
+
+int Builder::Batch() const
+{
+  return (int)m.batch;
+}
+
+int Builder::Terminal() const
+{
+  return m.n;
+}
+
+size_t Builder::Width(int state) const
+{
+  return m.Width(state);
+}
+
+size_t Builder::Elems(int state) const
+{
+  return m.Elems(state);
+}
+
+float* Builder::State(int state) const
+{
+  return m.z[state];
+}
+
+float* Builder::Error(int state) const
+{
+  return m.e[state];
+}
+
+float* Builder::Pre(int state) const
+{
+  return m.pre[state];
+}
+
+float* Builder::Mu(int state) const
+{
+  return m.mu[state];
+}
+
+const std::vector<int>& Builder::Order() const
+{
+  return m.order;
+}
+
+const std::vector<int>& Builder::OutEdges(int state) const
+{
+  return m.outEdges[state];
+}
+
+bool Builder::Cached(int state) const
+{
+  return m.Cached(state);
+}
+
+float* Builder::Param(const std::string& name) const
+{
+  return m.param.at(name);
+}
+
+size_t Builder::ParamElems(const std::string& name) const
+{
+  return m.paramSize.at(name);
+}
+
+void EmitGradient(Builder& b, Phase phase, const Gradient& g, float* dst, float alpha)
+{
+  if (g.sumRows)
+  {
+    Op& sr = b.Emit(phase, OpKind::SumRows);
+    sr.dst = dst, sr.a = g.a, sr.M = g.rows, sr.N = g.cols;
+    if (alpha < 0.0f)
+    {
+      Op& neg = b.Emit(phase, OpKind::Scale);
+      neg.dst = dst, neg.n = (size_t)g.cols, neg.c0 = -1.0f;
+    }
+    return;
+  }
+  Op& mm = b.Emit(phase, OpKind::MatMul);
+  mm.tA = g.tA, mm.M = g.M, mm.N = g.N, mm.K = g.K;
+  mm.a = g.a, mm.b = g.b, mm.dst = dst, mm.c0 = alpha;
+}
+
+Registry::Registry()
+{
+  RegisterBuiltinRules(*this);
+}
+
+Registry& Registry::Instance()
+{
+  static Registry registry;
+  return registry;
+}
+
+void Registry::RegisterOptimizer(const std::string& name, OptimizerDef def)
+{
+  optimizers[name] = std::move(def);
+}
+
+void Registry::RegisterErrorTerm(const std::string& name, ErrorTermDef def)
+{
+  errorTerms[name] = std::move(def);
+}
+
+void Registry::RegisterSettle(const std::string& name, SettleDef def)
+{
+  settles[name] = std::move(def);
+}
+
+void Registry::RegisterPeriodic(const std::string& name, PeriodicDef def)
+{
+  periodics[name] = std::move(def);
+}
+
+void Registry::RegisterPsiTarget(const std::string& name, PsiTargetDef def)
+{
+  psiTargets[name] = std::move(def);
+}
+
+namespace
+{
+template <typename Map> const typename Map::mapped_type& Find(const Map& map, const std::string& name, const char* what)
+{
+  auto it = map.find(name);
+  if (it != map.end())
+    return it->second;
+  std::string known;
+  for (const auto& entry : map)
+    known += (known.empty() ? "" : ", ") + entry.first;
+  throw std::invalid_argument(std::string("GraphModel: unknown ") + what + " '" + name + "' (known: " + known + ")");
+}
+} // namespace
+
+const OptimizerDef& Registry::Optimizer(const std::string& name) const
+{
+  return Find(optimizers, name, "optimizer");
+}
+
+const ErrorTermDef& Registry::ErrorTermKind(const std::string& name) const
+{
+  return Find(errorTerms, name, "error term");
+}
+
+const SettleDef& Registry::Settle(const std::string& name) const
+{
+  return Find(settles, name, "settle mode");
+}
+
+const PeriodicDef& Registry::Periodic(const std::string& name) const
+{
+  return Find(periodics, name, "periodic job");
+}
+
+const PsiTargetDef& Registry::PsiTarget(const std::string& name) const
+{
+  return Find(psiTargets, name, "psi target");
+}
+
 void GraphModel::Impl::Compile()
 {
-  const int n = (int)spec.edges.size();
   const int B = (int)batch;
+  Builder b(*this);
+  Registry& registry = Registry::Instance();
 
-  ruleOf.assign(n, nullptr);
+  const int ne = (int)spec.edges.size();
+  const bool recurrent = !temporalInto.empty();
+  std::vector<const WeightRule*> ruleOf(ne, nullptr);
   for (const WeightRule& r : spec.weightRules)
   {
-    if (r.edge < 0 || r.edge >= n || ruleOf[r.edge])
+    if (r.edge < 0 || r.edge >= ne || ruleOf[r.edge])
       throw std::invalid_argument("GraphModel: each edge needs exactly one weight rule");
     ruleOf[r.edge] = &r;
   }
-  if (!spec.weightRules.empty() &&
-      std::any_of(ruleOf.begin(), ruleOf.end(), [](const WeightRule* r) { return r == nullptr; }))
+  const bool learns = !spec.weightRules.empty();
+  for (const PeriodicSpec& job : spec.periodic)
+  {
+    if (job.every < 1)
+      throw std::invalid_argument("GraphModel: a periodic job needs every >= 1");
+    b.BeginJob(job.every);
+    registry.Periodic(job.kind).lower(b, job);
+  }
+  for (auto r = spec.psiRules.rbegin(); r != spec.psiRules.rend(); ++r)
+    if (const auto& hook = registry.PsiTarget(r->target).seat)
+      hook(b, *r, r->state);
+  if (learns && std::any_of(ruleOf.begin(), ruleOf.end(), [](const WeightRule* r) { return r == nullptr; }))
     throw std::invalid_argument("GraphModel: each edge needs exactly one weight rule");
   for (const PsiRule& r : spec.psiRules)
     (void)Scalar(r.opt.lr);
-  counters.assign(n + spec.psiRules.size(), 0);
-  proj.assign(n, nullptr);
-
-  auto op = [](std::vector<Op>& v, OpKind kind)
-  {
-    v.emplace_back();
-    v.back().kind = kind;
-    return &v.back();
-  };
-  auto forward = [&](std::vector<Op>& v, int i, bool skipFirst)
-  {
-    const EdgeSpec& ed = spec.edges[i];
-    const int inW = (int)Width(ed.src), outW = (int)Width(ed.dst);
-    Op* mm = op(v, OpKind::MatMul);
-    mm->tB = true;
-    mm->M = B, mm->N = outW, mm->K = inW;
-    mm->a = z[ed.src], mm->b = param.at(ed.W), mm->dst = mu[i];
-    Op* bias = op(v, OpKind::AddBias);
-    bias->dst = mu[i], bias->a = param.at(ed.b), bias->M = B, bias->n = outW;
-    Op* cp = op(v, OpKind::Copy);
-    cp->dst = pre[i], cp->a = mu[i], cp->n = Elems(ed.dst);
-    Op* act = op(v, OpKind::Act);
-    act->dst = mu[i], act->n = Elems(ed.dst), act->act = spec.states[ed.dst].act;
-    if (skipFirst)
-      for (size_t k = v.size() - 4; k < v.size(); ++k)
-        v[k].skipFirst = true;
-  };
-  auto terminalErr = [&](std::vector<Op>& v)
-  {
-    const StateSpec& t = spec.states[n];
-    Op* er = op(v, t.crossEntropy ? OpKind::ErrorCE : OpKind::Error);
-    er->dst = e[n], er->a = z[n], er->b = mu[n - 1], er->n = Elems(n), er->M = B,
-    er->N = (int)t.width;
-  };
-
-  for (int i = 0; i < n; ++i)
-    op(reset, OpKind::Zero)->dst = e[i], reset.back().n = Elems(i);
 
   for (int i = 0; i < n; ++i)
   {
-    forward(project, i, false);
-    if (i + 1 < n)
-    {
-      Op* cp = op(project, OpKind::Copy);
-      cp->dst = z[i + 1], cp->a = mu[i], cp->n = Elems(i + 1);
-    }
-  }
-  terminalErr(terminalError);
-
-  for (int i = 1; i < n; ++i)
-    forward(settle, i, true);
-  for (int i = 1; i < n; ++i)
-  {
-    Op* er = op(settle, OpKind::Error);
-    er->dst = e[i], er->a = z[i], er->b = mu[i - 1], er->n = Elems(i);
-  }
-  terminalErr(settle);
-  for (int i = 1; i < n; ++i)
-  {
-    const int up = i + 1;
-    float* deriv = Temp(Elems(up));
-    float* local = Temp(Elems(up));
-    float* scratch = Temp(Elems(i));
-    Op* d = op(settle, OpKind::ActDeriv);
-    d->dst = deriv, d->a = pre[i], d->n = Elems(up), d->act = spec.states[up].act;
-    Op* m = op(settle, OpKind::Mul);
-    m->dst = local, m->a = e[up], m->b = deriv, m->n = Elems(up);
-    Op* mm = op(settle, OpKind::MatMul);
-    mm->M = B, mm->N = (int)Width(i), mm->K = (int)Width(up);
-    mm->a = local, mm->b = param.at(spec.edges[i].W), mm->dst = scratch;
-    Op* ax = op(settle, OpKind::Axpy);
-    ax->dst = scratch, ax->a = e[i], ax->n = Elems(i), ax->c0 = -1.0f;
-    Op* zu = op(settle, OpKind::Axpy);
-    zu->dst = z[i], zu->a = scratch, zu->n = Elems(i), zu->scalar = Scalar("ir"), zu->c0 = 0.0f,
-    zu->c1 = 1.0f;
+    reset.emplace_back();
+    reset.back().kind = OpKind::Zero, reset.back().dst = e[i], reset.back().n = Elems(i);
   }
 
-  auto guardFrom = [](std::vector<Op>& v, size_t from, const float* g)
+  for (int s : order)
   {
-    for (size_t k = from; k < v.size(); ++k)
-      v[k].guard = g;
-  };
-  const ErrorTerm* firstFeedback = nullptr;
-  bool anySum = false;
-  for (const WeightRule& r : spec.weightRules)
-    for (const ErrorTerm& t : r.error)
-      if (t.feedback)
-      {
-        firstFeedback = firstFeedback ? firstFeedback : &t;
-        anySum = anySum || t.sum;
-      }
-  if (firstFeedback)
-  {
-    const float* refreshGuard = anySum ? nullptr : Scalar(firstFeedback->lr);
-    for (int i = 1; i < n; ++i)
+    Forward(project, s, false);
+    if (s < n)
     {
-      const size_t from = feedback.size();
-      forward(feedback, i, false);
-      guardFrom(feedback, from, refreshGuard);
+      project.emplace_back();
+      Op& cp = project.back();
+      cp.kind = OpKind::Copy, cp.dst = z[s], cp.a = mu[s], cp.n = Elems(s);
     }
+  }
+  b.TerminalError(Phase::TerminalError);
+
+  for (int s = 0; s < (int)prev.size(); ++s)
+    if (prev[s])
+    {
+      carry.emplace_back();
+      carry.back().kind = OpKind::Copy, carry.back().dst = prev[s], carry.back().a = z[s];
+      carry.back().n = Elems(s);
+      resetStream.emplace_back();
+      resetStream.back().kind = OpKind::Zero, resetStream.back().dst = prev[s];
+      resetStream.back().n = Elems(s);
+    }
+  if (recurrent && spec.settle == "epc")
+    throw std::invalid_argument("GraphModel: ePC with temporal edges is not specified");
+
+  const SettleDef& mode = registry.Settle(spec.settle);
+  updatesInside = mode.updatesInside;
+  fullReset = mode.fullReset;
+  if (updatesInside && learns)
     for (const WeightRule& r : spec.weightRules)
       for (const ErrorTerm& t : r.error)
-      {
-        if (!t.feedback)
-          continue;
-        const int i = r.edge;
-        if (i + 1 >= n || t.source != n || !spec.params.count(t.via) ||
-            paramSize.at(t.via) != Width(i + 1) * Width(n))
-          throw std::invalid_argument("GraphModel: a feedback term needs the terminal as its source, a hidden destination and a [width, terminal] param");
-        const EdgeSpec& ed = spec.edges[i];
-        float* projRaw = Temp(Elems(i + 1));
-        float* deriv = Temp(Elems(i + 1));
-        float* gradW = t.sum ? nullptr : Temp(paramSize.at(ed.W));
-        proj[i] = Temp(Elems(i + 1));
-        const float* fl = t.sum ? nullptr : Scalar(t.lr);
-        const size_t from = feedback.size();
-        Op* pr = op(feedback, OpKind::MatMul);
-        pr->tB = true;
-        pr->M = B, pr->N = (int)Width(i + 1), pr->K = (int)Width(n);
-        pr->a = e[n], pr->b = param.at(t.via), pr->dst = projRaw;
-        Op* d = op(feedback, OpKind::ActDeriv);
-        d->dst = deriv, d->a = pre[i], d->n = Elems(i + 1), d->act = spec.states[i + 1].act;
-        Op* m = op(feedback, OpKind::Mul);
-        m->dst = proj[i], m->a = projRaw, m->b = deriv, m->n = Elems(i + 1);
-        guardFrom(feedback, from, fl);
-        if (t.sum)
-          continue;
-        const size_t applyFrom = feedback.size();
-        if (!t.decay.empty())
-        {
-          Op* sc = op(feedback, OpKind::Scale);
-          sc->dst = param.at(ed.W), sc->n = paramSize.at(ed.W), sc->scalar = Scalar(t.decay);
-          sc->c0 = 1.0f, sc->c1 = -1.0f, sc->guard2 = Scalar(t.decay);
-        }
-        Op* mm = op(feedback, OpKind::MatMul);
-        mm->tA = true;
-        mm->M = (int)Width(i + 1), mm->N = (int)Width(i), mm->K = B;
-        mm->a = proj[i], mm->b = z[i], mm->dst = gradW;
-        Op* ax = op(feedback, OpKind::Axpy);
-        ax->dst = param.at(ed.W), ax->a = gradW, ax->n = paramSize.at(ed.W), ax->scalar = fl;
-        ax->c0 = 0.0f, ax->c1 = 1.0f / B;
-        guardFrom(feedback, applyFrom, fl);
-      }
-  }
+        if (t.apply == "sum")
+          throw std::invalid_argument("GraphModel: feedback through the optimizer needs a settle mode that updates after settling");
+  mode.lower(b);
 
-  for (int i = 1; i < n && !spec.weightRules.empty(); ++i)
-    forward(update, i, false);
-  for (int i = 0; i < n && !spec.weightRules.empty(); ++i)
-  {
-    const EdgeSpec& ed = spec.edges[i];
-    const WeightRule& rule = *ruleOf[i];
-    const size_t nW = paramSize.at(ed.W), nB = paramSize.at(ed.b);
-    const float* lr = Scalar(rule.opt.lr);
-    const float* decay = Scalar(rule.opt.decay);
-    float* deriv = Temp(Elems(i + 1));
-    float* local = Temp(Elems(i + 1));
-    float* gradW = Temp(nW);
-    float* gradB = Temp(Width(i + 1));
+  if (!learns)
+    return;
 
-    Op* d = op(update, OpKind::ActDeriv);
-    d->dst = deriv, d->a = pre[i], d->n = Elems(i + 1), d->act = spec.states[i + 1].act;
-    Op* m = op(update, OpKind::Mul);
-    m->dst = local, m->a = e[i + 1], m->b = deriv, m->n = Elems(i + 1);
-    for (const ErrorTerm& t : rule.error)
-      if (t.feedback && t.sum)
-      {
-        Op* ad = op(update, OpKind::Axpy);
-        ad->dst = local, ad->a = proj[i], ad->n = Elems(i + 1), ad->c0 = 1.0f;
-      }
+  for (const PsiRule& pr : spec.psiRules)
+    if (const auto& hook = registry.PsiTarget(pr.target).feedback)
+      hook(b, pr, pr.state);
 
-    auto psiUpdate = [&]()
+  std::vector<const float*> guards;
+  bool refresh = false;
+  for (const WeightRule& r : spec.weightRules)
+    for (const ErrorTerm& t : r.error)
     {
-      for (size_t r = 0; r < spec.psiRules.size(); ++r)
-      {
-        const PsiRule& pr = spec.psiRules[r];
-        if (pr.state != i)
-          continue;
-        const size_t nP = paramSize.at(pr.param);
-        if (pr.source != n || nP != Width(i) * Width(n))
-          throw std::invalid_argument("GraphModel: a Psi rule needs the terminal as its source and a [width, terminal] param");
-        const float* rate = Scalar(pr.opt.lr);
-        const bool sgd = pr.opt.kind == OptKind::SGD;
-        float* gradPsi = sgd ? nullptr : Temp(nP);
-        if (!sgd)
-          op(update, OpKind::IncCounter)->counter = &counters[n + r];
-        Op* mm = op(update, OpKind::MatMul);
-        mm->tA = true;
-        mm->M = (int)Width(i), mm->N = (int)Width(n), mm->K = B;
-        mm->a = z[i], mm->b = e[n];
-        if (sgd)
-        {
-          mm->dst = param.at(pr.param), mm->beta = 1.0f, mm->scalar = rate, mm->c0 = 0.0f,
-          mm->c1 = 1.0f / B;
-          continue;
-        }
-        mm->dst = gradPsi, mm->c0 = -1.0f;
-        const bool decoupledPsi = pr.opt.kind == OptKind::ADAMW;
-        const float* psiDecay = Scalar(pr.opt.decay);
-        if (decoupledPsi && !psiDecay)
-          throw std::invalid_argument("GraphModel: adamw needs a decay scalar");
-        Op* st = op(update, decoupledPsi ? OpKind::AdamW : OpKind::Adam);
-        st->dst = param.at(pr.param), st->a = gradPsi, st->b = mPsi[r], st->c = vPsi[r], st->n = nP;
-        st->counter = &counters[n + r], st->scalar = rate, st->decay = psiDecay;
-      }
-    };
-
-    auto gradients = [&](float alpha)
-    {
-      Op* mm = op(update, OpKind::MatMul);
-      mm->tA = true;
-      mm->M = (int)Width(i + 1), mm->N = (int)Width(i), mm->K = B;
-      mm->a = local, mm->b = z[i], mm->dst = gradW, mm->c0 = alpha;
-      Op* sr = op(update, OpKind::SumRows);
-      sr->dst = gradB, sr->a = local, sr->M = B, sr->N = (int)Width(i + 1);
-    };
-
-    if (rule.opt.kind == OptKind::SGD)
-    {
-      if (decay)
-      {
-        Op* sc = op(update, OpKind::Scale);
-        sc->dst = param.at(ed.W), sc->n = nW, sc->scalar = decay, sc->c0 = 1.0f, sc->c1 = -1.0f;
-        sc->guard = decay;
-      }
-      gradients(1.0f);
-      Op* aw = op(update, OpKind::Axpy);
-      aw->dst = param.at(ed.W), aw->a = gradW, aw->n = nW, aw->scalar = lr, aw->c0 = 0.0f,
-      aw->c1 = 1.0f / B;
-      Op* ab = op(update, OpKind::Axpy);
-      ab->dst = param.at(ed.b), ab->a = gradB, ab->n = nB, ab->scalar = lr, ab->c0 = 0.0f,
-      ab->c1 = 1.0f / B;
-      psiUpdate();
-      continue;
+      const ErrorTermDef& def = registry.ErrorTermKind(t.kind);
+      if (!def.refreshGuard)
+        continue;
+      refresh = true;
+      guards.push_back(def.refreshGuard(b, t));
     }
-
-    op(update, OpKind::IncCounter)->counter = &counters[i];
-    gradients(-1.0f);
-    Op* neg = op(update, OpKind::Scale);
-    neg->dst = gradB, neg->n = nB, neg->c0 = -1.0f;
-    const bool decoupled = rule.opt.kind == OptKind::ADAMW;
-    Op* aw = op(update, decoupled ? OpKind::AdamW : OpKind::Adam);
-    aw->dst = param.at(ed.W), aw->a = gradW, aw->b = mW[i], aw->c = vW[i], aw->n = nW;
-    aw->counter = &counters[i], aw->scalar = lr, aw->decay = decay;
-    Op* ab = op(update, OpKind::Adam);
-    ab->dst = param.at(ed.b), ab->a = gradB, ab->b = mB[i], ab->c = vB[i], ab->n = nB;
-    ab->counter = &counters[i], ab->scalar = lr;
-    if (decoupled && !decay)
-      throw std::invalid_argument("GraphModel: adamw needs a decay scalar");
-    psiUpdate();
+  if (refresh && !spec.compat.feedbackBeforeSettle)
+  {
+    const bool allGuarded = std::none_of(guards.begin(), guards.end(), [](const float* g) { return g == nullptr; });
+    for (int s : order)
+    {
+      if (!updatesInside && Cached(s))
+        continue;
+      const size_t from = b.Mark(Phase::Feedback);
+      b.Forward(Phase::Feedback, s, false);
+      b.Guard(Phase::Feedback, from, allGuarded ? guards.front() : nullptr);
+    }
   }
+  if (refresh)
+    for (const WeightRule& r : spec.weightRules)
+      for (const ErrorTerm& t : r.error)
+        if (const auto& hook = registry.ErrorTermKind(t.kind).feedback)
+          hook(b, TermContext{r.edge, r, t});
 
+  for (int s : order)
+    if (!Cached(s))
+      b.Forward(Phase::Update, s, false);
+  for (int k = 0; k < ne; ++k)
+  {
+    const EdgeSpec& ed = spec.edges[k];
+    const bool temporal = k >= pc;
+    const WeightRule& rule = *ruleOf[k];
+    const int dst = ed.dst;
+    if (temporal && std::any_of(rule.error.begin(), rule.error.end(), [](const ErrorTerm& t) { return t.kind != "local"; }))
+      throw std::invalid_argument("GraphModel: a temporal edge learns from its local error only");
+    float* deriv = Temp(Elems(dst));
+    float* local = Temp(Elems(dst));
+
+    Op& d = b.Emit(Phase::Update, OpKind::ActDeriv);
+    d.dst = deriv, d.a = pre[dst], d.n = Elems(dst), d.act = spec.states[dst].act;
+    Op& m = b.Emit(Phase::Update, OpKind::Mul);
+    m.dst = local, m.a = e[dst], m.b = deriv, m.n = Elems(dst);
+    for (const ErrorTerm& t : rule.error)
+      if (const auto& hook = registry.ErrorTermKind(t.kind).contribute)
+        hook(b, TermContext{k, rule, t}, local);
+
+    StepParam w, bias;
+    w.name = ed.W, bias.name = ed.b;
+    w.ptr = param.at(ed.W), w.n = paramSize.at(ed.W), w.decays = true;
+    w.grad.tA = true, w.grad.M = (int)Width(dst), w.grad.N = (int)Width(ed.src), w.grad.K = B;
+    w.grad.a = local, w.grad.b = temporal ? prev[ed.src] : z[ed.src];
+    std::vector<StepParam> params{w};
+    if (!temporal)
+    {
+      bias.ptr = param.at(ed.b), bias.n = paramSize.at(ed.b);
+      bias.grad.sumRows = true, bias.grad.a = local, bias.grad.rows = B, bias.grad.cols = (int)Width(dst);
+      params.push_back(bias);
+    }
+    registry.Optimizer(rule.opt.kind).lower(b, Phase::Update, rule.opt, params);
+
+  }
+  for (const PsiRule& pr : spec.psiRules)
+    if (const auto& hook = registry.PsiTarget(pr.target).update)
+      hook(b, pr, pr.state);
+}
+
+void GraphModel::Impl::Summarize()
+{
   auto summarize = [&](const char* name, const std::vector<Op>& v)
   {
     PhaseReport p;
@@ -670,43 +941,69 @@ void GraphModel::Impl::Compile()
   summarize("update", update);
 }
 
-GraphModel::GraphModel(const GraphSpec& spec, size_t batchSize)
+GraphModel::GraphModel(const GraphSpec& spec, size_t batchSize, DeviceType device)
     : impl(std::make_unique<Impl>())
 {
   Impl& m = *impl;
+  m.device = device;
+  m.backend = CreateBackendT<float, float>(device);
   m.batch = batchSize;
   m.spec = spec;
   m.scalars = spec.scalars;
+  m.Normalize();
   m.Validate();
 
   m.Layout();
   m.Compile();
   m.Plan();
+  m.Summarize();
 
   const size_t total = m.persistentElems + m.tempPlannedElems;
-  m.arena = m.backend.Allocate(total);
+  m.arena = m.backend->Allocate(total);
   if (m.arena == nullptr)
     throw std::runtime_error("GraphModel: arena allocation failed");
-  m.backend.Zero(m.arena, total);
+  m.backend->Zero(m.arena, total);
 
   for (auto* program : m.Programs())
     for (Op& o : *program)
+    {
       o.dst = m.Remap(o.dst), o.a = m.Remap(o.a), o.b = m.Remap(o.b), o.c = m.Remap(o.c);
-  for (auto* v : {&m.z, &m.e, &m.mu, &m.pre, &m.mW, &m.vW, &m.mB, &m.vB, &m.proj, &m.mPsi, &m.vPsi})
+      o.scalarDev = m.Remap(const_cast<float*>(o.scalarDev));
+      o.counter = reinterpret_cast<int*>(m.Remap(reinterpret_cast<float*>(o.counter)));
+    }
+  for (auto& [name, p] : m.counterOf)
+    p = reinterpret_cast<int*>(m.Remap(reinterpret_cast<float*>(p)));
+  for (auto& [name, p] : m.scalarDev)
+  {
+    p = m.Remap(p);
+    m.backend->CopyFromHost(p, &m.scalars.at(name), 1);
+  }
+  for (auto& [p, size] : m.identities)
+  {
+    p = m.Remap(p);
+    std::vector<float> eye((size_t)size * size, 0.0f);
+    for (int i = 0; i < size; ++i)
+      eye[(size_t)i * size + i] = 1.0f;
+    m.backend->CopyFromHost(p, eye.data(), eye.size());
+  }
+  for (auto* v : {&m.z, &m.e, &m.mu, &m.pre})
     for (float*& p : *v)
       p = m.Remap(p);
+  for (auto& [name, slot] : m.slots)
+    slot.first = m.Remap(slot.first);
   for (auto& [name, p] : m.param)
     p = m.Remap(p);
 }
 
 GraphModel::~GraphModel()
 {
-  impl->backend.Free(impl->arena);
+  impl->backend->Free(impl->arena);
 }
 
 void GraphModel::SetScalar(const std::string& name, float value)
 {
   impl->scalars.at(name) = value;
+  impl->backend->CopyFromHost(impl->scalarDev.at(name), &value, 1);
 }
 
 float GraphModel::GetScalar(const std::string& name) const
@@ -723,26 +1020,101 @@ void GraphModel::SetParam(const std::string& name, const float* src, size_t n)
 {
   if (n != ParamSize(name))
     throw std::invalid_argument("SetParam " + name + ": wrong element count");
-  impl->backend.CopyFromHost(impl->param.at(name), src, n);
+  impl->backend->CopyFromHost(impl->param.at(name), src, n);
 }
 
 void GraphModel::GetParam(const std::string& name, float* dst, size_t n) const
 {
   if (n != ParamSize(name))
     throw std::invalid_argument("GetParam " + name + ": wrong element count");
-  impl->backend.CopyToHost(dst, impl->param.at(name), n);
+  impl->backend->CopyToHost(dst, impl->param.at(name), n);
 }
 
-void GraphModel::Predict(const float* x, float* out)
+void GraphModel::ResetStream()
+{
+  Run(*impl->backend, impl->resetStream, true);
+}
+
+void GraphModel::Predict(const float* x, float* out, bool advance)
 {
   Impl& m = *impl;
-  const int last = (int)m.spec.edges.size();
+  const int last = m.n;
   DenormalGuard denormals;
   DynamicThread((int)m.batch);
 
-  m.backend.CopyFromHost(m.z.front(), x, m.Elems(0));
-  Run(m.backend, m.project, true);
-  m.backend.CopyToHost(out, m.mu[last - 1], m.Elems(last));
+  m.backend->CopyFromHost(m.z.front(), x, m.Elems(0));
+  Run(*m.backend, m.project, true);
+  m.backend->CopyToHost(out, m.mu[last], m.Elems(last));
+  if (advance)
+    Run(*m.backend, m.carry, true);
+}
+
+const GraphSpec& GraphModel::Spec() const noexcept
+{
+  return impl->spec;
+}
+
+std::map<std::string, float> GraphModel::Scalars() const
+{
+  return impl->scalars;
+}
+
+std::vector<std::string> GraphModel::SlotNames() const
+{
+  std::vector<std::string> names;
+  for (const auto& [name, slot] : impl->slots)
+    names.push_back(name);
+  return names;
+}
+
+size_t GraphModel::SlotSize(const std::string& name) const
+{
+  return impl->slots.at(name).second;
+}
+
+void GraphModel::GetSlot(const std::string& name, float* dst, size_t n) const
+{
+  const auto& slot = impl->slots.at(name);
+  if (n != slot.second)
+    throw std::invalid_argument("GetSlot " + name + ": wrong element count");
+  impl->backend->CopyToHost(dst, slot.first, n);
+}
+
+void GraphModel::SetSlot(const std::string& name, const float* src, size_t n)
+{
+  const auto& slot = impl->slots.at(name);
+  if (n != slot.second)
+    throw std::invalid_argument("SetSlot " + name + ": wrong element count");
+  impl->backend->CopyFromHost(slot.first, src, n);
+}
+
+std::map<std::string, int> GraphModel::Counters() const
+{
+  std::map<std::string, int> out;
+  for (const auto& [name, p] : impl->counterOf)
+    impl->backend->CopyCounterToHost(&out[name], p);
+  return out;
+}
+
+void GraphModel::SetCounter(const std::string& name, int value)
+{
+  impl->backend->CopyCounterFromHost(impl->counterOf.at(name), &value);
+}
+
+size_t GraphModel::Steps() const noexcept
+{
+  return impl->steps;
+}
+
+void GraphModel::SetSteps(size_t steps) noexcept
+{
+  impl->steps = steps;
+}
+
+void GraphModel::Seat()
+{
+  DenormalGuard denormals;
+  Run(*impl->backend, impl->seat, true);
 }
 
 void GraphModel::TrainStep(const float* x, const float* y, int inferenceSteps)
@@ -750,20 +1122,34 @@ void GraphModel::TrainStep(const float* x, const float* y, int inferenceSteps)
   Impl& m = *impl;
   if (m.update.empty())
     throw std::logic_error("GraphModel: this spec has no weight rules, so it cannot train");
-  const int last = (int)m.spec.edges.size();
+  const int last = m.n;
   DenormalGuard denormals;
   DynamicThread((int)m.batch);
 
-  m.backend.CopyFromHost(m.z.front(), x, m.Elems(0));
-  m.backend.CopyFromHost(m.z[last], y, m.Elems(last));
-  if (inferenceSteps < 1)
-    Run(m.backend, m.reset, true);
-  Run(m.backend, m.project, true);
-  Run(m.backend, m.terminalError, true);
+  m.backend->CopyFromHost(m.z.front(), x, m.Elems(0));
+  m.backend->CopyFromHost(m.z[last], y, m.Elems(last));
+  if (inferenceSteps < 1 || m.fullReset)
+    Run(*m.backend, m.reset, true);
+  Run(*m.backend, m.project, true);
+  Run(*m.backend, m.terminalError, true);
+  if (m.spec.compat.feedbackBeforeSettle)
+    Run(*m.backend, m.feedback, true);
   for (int k = 0; k < inferenceSteps; ++k)
-    Run(m.backend, m.settle, k == 0);
-  Run(m.backend, m.feedback, true);
-  Run(m.backend, m.update, true);
+  {
+    Run(*m.backend, m.settle, k == 0);
+    if (m.updatesInside)
+      Run(*m.backend, m.update, true);
+  }
+  if (!m.spec.compat.feedbackBeforeSettle)
+    Run(*m.backend, m.feedback, true);
+  if (!m.updatesInside)
+    Run(*m.backend, m.update, true);
+  Run(*m.backend, m.carry, true);
+  m.backend->Synchronize();
+  ++m.steps;
+  for (const auto& job : m.jobs)
+    if (m.steps % job.every == 0)
+      Run(*m.backend, job.ops, true);
 }
 
 const CompileReport& GraphModel::Report() const noexcept

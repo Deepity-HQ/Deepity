@@ -1,0 +1,184 @@
+#pragma once
+#include <deepity/graph/GraphModel.h>
+#include <deepity/graph/Ops.h>
+#include <functional>
+#include <map>
+#include <string>
+#include <vector>
+
+/**
+ * @file Lowering.h
+ * @brief The extension surface of the graph runtime. A rule is a function that appends primitive ops
+ * through a Builder. Optimizers, error terms and Psi targets are looked up by the name a spec uses,
+ * so a new one is registered without touching the compiler.
+ */
+
+namespace Deep::graph
+{
+enum class Phase
+{
+  Reset,
+  Project,
+  TerminalError,
+  Settle,
+  Feedback,
+  Update,
+  Seat,
+  Periodic
+};
+
+/// @brief Appends ops and buffers to one model while it compiles. An Op reference from Emit() is
+/// only valid until the next Emit() on the same phase.
+class Builder
+{
+public:
+  explicit Builder(GraphModel::Impl& model)
+      : m(model)
+  {
+  }
+
+  Op& Emit(Phase phase, OpKind kind);
+  size_t Mark(Phase phase) const;
+  /// Starts a job that runs after every `every`-th train step. Periodic ops go to the latest job.
+  void BeginJob(int every);
+  void Guard(Phase phase, size_t from, const float* scalar);
+  /// Appends the prediction of `state` from its in-edges and its activation.
+  void Forward(Phase phase, int state, bool skipFirst);
+  void TerminalError(Phase phase);
+
+  float* Temp(size_t elems);
+  float* Persistent(size_t elems);
+  /// A persistent buffer that a trainable model file saves under `name`.
+  float* Slot(const std::string& name, size_t elems);
+  /// A step counter that a trainable model file saves under `name`.
+  int* Counter(const std::string& name);
+  float*& Shared(const std::string& key);
+
+  const float* Scalar(const std::string& name) const;
+  /// The same scalar in device memory, for ops that read a rate on the device.
+  const float* ScalarDevice(const std::string& name) const;
+  /// A persistent identity matrix of the given size.
+  float* Identity(int size);
+  const GraphSpec& Spec() const;
+  int Batch() const;
+  int Terminal() const;
+  size_t Width(int state) const;
+  size_t Elems(int state) const;
+  float* State(int state) const;
+  float* Error(int state) const;
+  float* Pre(int state) const;
+  float* Mu(int state) const;
+  /// Non-input states in an order where every state comes after the states that predict it.
+  const std::vector<int>& Order() const;
+  const std::vector<int>& OutEdges(int state) const;
+  /// True when the prediction of `state` is made once per sample and never recomputed: every edge into
+  /// it comes from the input and it has no temporal edge.
+  bool Cached(int state) const;
+  float* Param(const std::string& name) const;
+  size_t ParamElems(const std::string& name) const;
+
+private:
+  GraphModel::Impl& m;
+};
+
+/// @brief The ascent direction of one parameter, as either a matrix product or column sums.
+struct Gradient
+{
+  bool sumRows = false;
+  bool tA = false;
+  int M = 0, N = 0, K = 0;
+  float* a = nullptr;
+  float* b = nullptr;
+  int rows = 0, cols = 0;
+};
+
+/// @brief One parameter handed to an optimizer. `fuse` asks it to add the gradient straight into the
+/// parameter in one product, with no decay, as the Psi update does.
+struct StepParam
+{
+  std::string name;
+  float* ptr = nullptr;
+  size_t n = 0;
+  Gradient grad;
+  bool decays = false;
+  bool fuse = false;
+};
+
+void EmitGradient(Builder& b, Phase phase, const Gradient& g, float* dst, float alpha);
+
+struct TermContext
+{
+  int edge;
+  const WeightRule& rule;
+  const ErrorTerm& term;
+};
+
+struct OptimizerDef
+{
+  std::function<void(Builder&, Phase, const OptSpec&, std::vector<StepParam>&)> lower;
+};
+
+/// @brief An error term may add ops to the Feedback phase, and to the Update phase where it joins the
+/// local error. `refreshGuard` is set when the term needs the pre-activations refreshed first.
+struct ErrorTermDef
+{
+  std::function<const float*(Builder&, const ErrorTerm&)> refreshGuard;
+  std::function<void(Builder&, const TermContext&)> feedback;
+  std::function<void(Builder&, const TermContext&, float* local)> contribute;
+};
+
+/// @brief A Psi target may share another param's storage, add ops after each weight update and at the
+/// start of the feedback phase, and add to the seat program that places Psi exactly on its target.
+struct PsiTargetDef
+{
+  /// Names the param this Psi shares storage with, or an empty string. Asked before buffers are laid out.
+  std::function<std::string(const PsiRule&)> aliasOf;
+  std::function<void(Builder&, const PsiRule&, int state)> update;
+  std::function<void(Builder&, const PsiRule&, int state)> feedback;
+  std::function<void(Builder&, const PsiRule&, int state)> seat;
+};
+
+struct PeriodicDef
+{
+  std::function<void(Builder&, const PeriodicSpec&)> lower;
+};
+
+/// @brief How beliefs settle. `lower` fills the Settle phase with one iteration. A mode with
+/// `updatesInside` runs the weight update after every iteration and not after the last one. A mode with
+/// `fullReset` starts every train step from zeroed errors.
+struct SettleDef
+{
+  std::function<void(Builder&)> lower;
+  bool updatesInside = false;
+  bool fullReset = false;
+};
+
+class Registry
+{
+public:
+  static Registry& Instance();
+
+  void RegisterOptimizer(const std::string& name, OptimizerDef def);
+  void RegisterErrorTerm(const std::string& name, ErrorTermDef def);
+  void RegisterPsiTarget(const std::string& name, PsiTargetDef def);
+  void RegisterPeriodic(const std::string& name, PeriodicDef def);
+  void RegisterSettle(const std::string& name, SettleDef def);
+
+  /// @throws std::invalid_argument naming the unknown kind and the registered ones.
+  const OptimizerDef& Optimizer(const std::string& name) const;
+  const ErrorTermDef& ErrorTermKind(const std::string& name) const;
+  const PsiTargetDef& PsiTarget(const std::string& name) const;
+  const PeriodicDef& Periodic(const std::string& name) const;
+  const SettleDef& Settle(const std::string& name) const;
+
+private:
+  Registry();
+  std::map<std::string, OptimizerDef> optimizers;
+  std::map<std::string, ErrorTermDef> errorTerms;
+  std::map<std::string, PsiTargetDef> psiTargets;
+  std::map<std::string, PeriodicDef> periodics;
+  std::map<std::string, SettleDef> settles;
+};
+
+void RegisterBuiltinRules(Registry& registry);
+} // namespace Deep::graph

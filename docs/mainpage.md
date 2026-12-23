@@ -38,9 +38,8 @@ int main() {
 // Initialize a network with a batch size of 4 (e.g., for XOR)
 Deep::DiscriminativePCNetwork net(4);
 
-    // ... configure layers, load data (see examples/xor.py for a full
-    // worked example, and DiscriminativePCNetwork's own docs below for
-    // the layer-configuration API) ...
+    // ... configure layers and load data (see DiscriminativePCNetwork's
+    // own docs below for the layer-configuration API) ...
 
     // Train using the clean TrainStep API (150 relaxation steps per epoch)
     for (int epoch = 0; epoch < 1500; ++epoch) {
@@ -63,9 +62,7 @@ Deep::DiscriminativePCNetwork net(4);
 
 The same engine is available from Python via the compiled `deepity`
 extension module. See the [pydeepity API reference](python/index.html)
-for the Python-facing class docs. Runnable examples live in `examples/`,
-including `examples/xor.py` (minimal training loop) and
-`examples/train_mnist_deep.py` (end-to-end MNIST training).
+for the Python-facing class docs.
 
 @section architecture Core Architecture
 

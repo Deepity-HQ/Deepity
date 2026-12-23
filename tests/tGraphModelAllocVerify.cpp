@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <deepity/graph/GraphModel.h>
+#include <string>
 #include <vector>
 
 #if defined(__GLIBC__) && defined(__linux__)
@@ -79,7 +80,7 @@ using namespace Deep::graph;
 
 namespace
 {
-GraphSpec MakeSpec(OptKind kind, bool sum)
+GraphSpec MakeSpec(const std::string& kind, bool sum)
 {
   GraphSpec s;
   s.scalars = {{"lr", 1e-3f}, {"ir", 0.1f}, {"fl", 1e-3f}, {"decay", 1e-3f}};
@@ -96,22 +97,22 @@ GraphSpec MakeSpec(OptKind kind, bool sum)
     if (i == 0)
     {
       ErrorTerm t;
-      t.feedback = true;
+      t.kind = "feedback";
       t.via = "Psi1";
       t.source = 2;
-      t.sum = sum;
+      t.apply = sum ? "sum" : "sgd";
       t.lr = "fl";
       t.decay = "decay";
       r.error.push_back(t);
     }
     r.opt = {kind, "lr", "decay"};
     s.weightRules.push_back(r);
-    s.psiRules.push_back({i == 0 ? "Psi0" : "Psi1", i, 2, {kind, "fl", "decay"}});
+    s.psiRules.push_back({i == 0 ? "Psi0" : "Psi1", i, 2, "hebbian", {kind, "fl", "decay"}});
   }
   return s;
 }
 
-bool Check(const char* name, OptKind kind, bool sum, int inferenceSteps)
+bool Check(const char* name, const std::string& kind, bool sum, int inferenceSteps)
 {
   const size_t B = 4;
   GraphModel model(MakeSpec(kind, sum), B);
@@ -152,9 +153,9 @@ int main()
   std::printf("allocation counting needs glibc on Linux, so nothing was checked\n");
 #endif
   bool ok = true;
-  ok &= Check("SGD, direct feedback, T=2", OptKind::SGD, false, 2);
-  ok &= Check("AdamW, direct feedback, T=2", OptKind::ADAMW, false, 2);
-  ok &= Check("AdamW, feedback through the optimizer, T=3", OptKind::ADAMW, true, 3);
-  ok &= Check("Adam, T=0", OptKind::ADAM, false, 0);
+  ok &= Check("SGD, direct feedback, T=2", "sgd", false, 2);
+  ok &= Check("AdamW, direct feedback, T=2", "adamw", false, 2);
+  ok &= Check("AdamW, feedback through the optimizer, T=3", "adamw", true, 3);
+  ok &= Check("Adam, T=0", "adam", false, 0);
   return ok ? 0 : 1;
 }

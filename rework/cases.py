@@ -111,3 +111,42 @@ def streaming_spec(d_in: int, d_hid: int, d_out: int, lr: float = 1e-2, ir: floa
     rules = [{"kind": "weights", "edge": i, "error": [{"kind": "local"}], "opt": {"kind": "sgd", "lr": "lr"}} for i in range(3)]
     return {"scalars": {"lr": lr, "ir": ir}, "states": states, "edges": edges, "params": params, "rules": rules,
             "periodic": [], "settle": {"ipc": False, "epc": False}}
+
+
+def graph_spec(
+    states: list[tuple[str, int, str]],
+    edges: list[tuple],
+    *,
+    loss: str = "mse",
+    feedback: bool = False,
+    opt: str = "sgd",
+    ipc: bool = False,
+    lr: float = 1e-2,
+    ir: float = 0.1,
+    fl: float = 1e-2,
+    decay: float = 1e-3,
+) -> dict[str, Any]:
+    """Any acyclic graph of predict edges. states = [(name, width, act)], first the input, last the terminal.
+    edges = [(src, dst)] or [(src, dst, "residual")]. With feedback, every hidden state gets a Psi."""
+    width = {name: w for name, w, _ in states}
+    spec_states = [{"name": name, "width": w, "role": "input" if i == 0 else "terminal" if i == len(states) - 1 else "hidden",
+                    "act": act} for i, (name, w, act) in enumerate(states)]
+    spec_states[-1]["loss"] = loss
+    term = states[-1][0]
+    spec_edges, params, rules = [], {}, []
+    for i, edge in enumerate(edges):
+        src, dst = edge[0], edge[1]
+        spec_edges.append({"kind": "predict", "src": src, "dst": dst, "W": f"W{i}", "b": f"b{i}", "residual": "residual" in edge[2:]})
+        params[f"W{i}"], params[f"b{i}"] = [width[dst], width[src]], [width[dst]]
+        error: list[dict[str, Any]] = [{"kind": "local"}]
+        if feedback and dst != term:
+            error.append({"kind": "feedback", "via": f"Psi_{dst}", "source": term, "apply": "sgd", "lr": "fl", "decay": "decay"})
+        rules.append({"kind": "weights", "edge": i, "error": error, "opt": {"kind": opt, "lr": "lr", "decay": "decay"}})
+    if feedback:
+        for name, w, _ in states[1:-1]:
+            params[f"Psi_{name}"] = [w, width[term]]
+            rules.append({"kind": "psi", "param": f"Psi_{name}", "state": name, "target": {"kind": "hebbian", "source": term},
+                          "opt": {"kind": "sgd", "lr": "fl", "decay": "decay"}})
+    return {"scalars": {"lr": lr, "ir": ir, "fl": fl, "decay": decay}, "states": spec_states, "edges": spec_edges,
+            "params": params, "rules": rules, "periodic": [], "settle": {"ipc": ipc, "epc": False},
+            "compat": {"stale_input_pre": True}}
