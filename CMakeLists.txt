@@ -919,13 +919,8 @@ if(DEEPITY_BUILD_TESTS)
     endif()
 
     # --- Correctness verification tests (CPU) -----------------------------
-    # Deliberately just one: an end-to-end integration smoke test. The
-    # narrower per-layer/per-kernel gradient checks that used to live here
-    # (CrossEntropyVerify, DirectKPVerify, GaussSeidelPCLayerVerify,
-    # FullPCLayerVerify and friends) each did their job once, at the time
-    # of the port/feature they verified, and are still on disk in tests/
-    # if that exact code path needs re-checking after a future change --
-    # they just don't need to be a permanent part of every build.
+    # The per-layer and per-kernel checks that used to live here were deleted once their
+    # port or feature shipped; `git log --diff-filter=D -- tests/` finds them.
 
     add_executable(ConvDiagnose tests/tConvDiagnose.cpp)
     target_link_libraries(ConvDiagnose PRIVATE Deepity)

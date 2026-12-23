@@ -22,7 +22,7 @@ constexpr float MAGIC_GELU_1 = 0.7978845608028654f;
 constexpr float MAGIC_GELU_2 = 0.044715f;
 
 /// @brief In-place GELU activation (tanh approximation, ~5e-4 max
-/// absolute error vs. true GELU, see tests/tGelu.cpp).
+/// absolute error vs. true GELU).
 static inline void gelu(float* RESTRICT x, const size_t n) noexcept
 {
   assert(n != 0 && "n must not be 0.");

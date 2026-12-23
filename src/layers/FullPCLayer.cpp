@@ -564,7 +564,7 @@ void FullPCLayer::DirectFeedbackUpdate() noexcept
 
   // The derivative applies at the source (mu's own nonlinearity), the same convention as
   // UpdateWeights()'s real gradient, so this DFA approximation stays structurally consistent
-  // with it. Psi/proj are never exact (see tDirectKPVerify.cpp's file header).
+  // with it. Psi/proj are never exact.
   {
     size_t Nout = (size_t)batchSize * nextSize;
     ActivationType dType = ToDerivativeType(activationType);

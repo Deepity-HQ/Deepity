@@ -562,7 +562,7 @@ void DirectKPPCLayer::DirectFeedbackUpdate() noexcept
   // The derivative applies at the source (mu's own nonlinearity),
   // same convention as UpdateWeights()'s real gradient -- keeps this
   // DFA approximation structurally consistent with it, even though
-  // Psi/proj are never exact (see tDirectKPVerify.cpp's file header).
+  // Psi/proj are never exact.
   {
     size_t Nout = (size_t)batchSize * nextSize;
     backend->ActivationDerivativeInto(ToDerivativeType(activationType), derivScratch, preact, Nout);

@@ -246,8 +246,7 @@ def build_network(batch_size, n_classes, lr, ir, fl, lmbda, device,
     three techniques that this codebase has ACTUAL verified evidence for,
     not just plausible-sounding defaults:
 
-      - ePC: a synthetic 8-hidden-layer convergence check in this repo
-        (tests/tFullConvPCEPCConvergenceVerify.cpp) shows ePC reaching
+      - ePC: a synthetic 8-hidden-layer convergence check shows ePC reaching
         ~106x lower energy than plain one-hop settling at the SAME small
         step count. That's the entire point of using it here: at 10
         weight-bearing layers deep, plain settling would need far more
@@ -292,8 +291,7 @@ def build_network(batch_size, n_classes, lr, ir, fl, lmbda, device,
     use_momentum/use_ipc are exposed as parameters specifically so you
     can flip them on for your own experiments without editing the
     architecture -- both individually verified not to crash in
-    combination with the rest of this recipe
-    (tests/tFullConvPCOtherTogglesSanity.cpp), just not part of the
+    combination with the rest of this recipe, just not part of the
     default since temp.py's one validated reference didn't use them
     either.
     """
@@ -408,8 +406,7 @@ def build_network(batch_size, n_classes, lr, ir, fl, lmbda, device,
     # double-correct and reproduce the dead-signal regime seen at 0.1.
 
     # Everything else is a runtime flag, read fresh at TrainStep() time --
-    # set after compile(), matching tFullConvPCOtherTogglesSanity.cpp's
-    # own verified ordering exactly.
+    # set after compile().
     net.set_use_ipc(use_ipc)
     # USE_EPC=0 isolates ePC itself as a suspect: training on real data
     # is stable for ~400 batches then diverges exponentially within ~30
@@ -483,8 +480,7 @@ def main() -> None:
     # muPC scaling is NOT here -- it's required for stability at this
     # depth and always on inside build_network(), see its docstring.
     # These two are both individually verified not to crash in
-    # combination with the rest of this recipe
-    # (tests/tFullConvPCOtherTogglesSanity.cpp), but aren't part of the
+    # combination with the rest of this recipe, but aren't part of the
     # one combination this repo has ACTUAL tuned evidence for (temp.py's
     # FullPCN result). Flip these on if you want to explore beyond that
     # known-reasonable starting point.

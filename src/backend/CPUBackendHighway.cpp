@@ -277,19 +277,9 @@ void FusedStateUpdateMomentumHwy(float* z, float* v, const float* feedback, Acti
   }
 }
 
-// Derivative-from-pre-activation formula mirroring ActivationDerivativeScalar
-// (Activations.h) exactly, for EVERY ActivationType -- unlike
-// DerivFromRawZHwy above, there is no transcendental carve-out: dGELU,
-// dSIGMOID and dTANH are handled here too, entirely via hn::Tanh (dSIGMOID
-// is deliberately rewritten through the tanh identity rather than a
-// direct hn::Exp call -- see that case's own comment on why). GELU's
-// magic constants are restated here
-// rather than pulled from Gelu.h, matching tHighwayKernelsVerify.cpp's own
-// ReferenceDerivFromRawZ precedent -- Gelu.h pulls in <immintrin.h> and
-// raw AVX intrinsics unconditionally, which has no business being dragged
-// into a file foreach_target.h already compiles once per ISA target.
-// See DerivFromRawZHwy's own comment above on why this needs HWY_API
-// (forced inlining) now, not just "template <...> V Foo(...)".
+// Derivative from the pre-activation, mirroring ActivationDerivativeScalar for every type.
+// GELU's constants are restated here because Gelu.h pulls in raw AVX intrinsics, which do not
+// belong in a file foreach_target.h compiles once per ISA. HWY_API forces inlining.
 template <class D, class V> HWY_API V ActivationDerivFromPreactHwy(D d, V z, ActivationType dType)
 {
   constexpr float kGeluAlpha = 0.7978845608028654f; // sqrt(2/pi)
