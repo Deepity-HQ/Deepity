@@ -44,6 +44,7 @@ protected:
   float lmbda; ///< Weight decay (L2 regularization) coefficient for W (and Psi unless psiDecay is set).
   float psiDecay = -1.0f; ///< Psi's own decay; negative means legacy behavior (see SetPsiDecay()).
   bool useCrossEntropy = false; ///< Softmax cross-entropy error on this layer, see SetCrossEntropy().
+  bool psiChain = false; ///< Psi tracks the chain of transposed weights (DFP) instead of z^T e, see SetPsiChain().
   float* rowEnergies = nullptr; ///< Per-row energy scratch for the cross-entropy path (terminal layer only).
 
   bool isClamped = false;    ///< Whether ClampState() is currently active.
@@ -322,6 +323,20 @@ public:
   {
     psiDecay = decay;
   }
+  /// @brief Switches Psi's rule: false (default) accumulates z^T e (Kolen-Pollack); true pulls Psi
+  /// toward W^T Psi_above each step (direct feedback propagation). CPU and SGD for Psi only.
+  void SetPsiChain(bool enabled) noexcept
+  {
+    psiChain = enabled;
+  }
+  /// @brief Returns whether Psi follows the transposed-weight chain, see SetPsiChain().
+  bool GetPsiChain() const noexcept
+  {
+    return psiChain;
+  }
+  /// @brief One chain step, Psi = (1 - eta) Psi + eta W^T Psi_above (Psi_above = I at the terminal
+  /// layer). eta is the feedback rate, or 1 if `exact`, which puts Psi on the chain in one pass.
+  void PsiChainUpdate(bool exact) noexcept;
   /// @brief Makes this layer's error softmax(layerBelow's mu) - z instead of z - mu. Meant for the
   /// terminal layer only: that error is what trains the output weights and what Psi carries to
   /// the hidden layers.

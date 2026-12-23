@@ -159,6 +159,7 @@ class DKPPCN(dy.DirectKPPCNetwork):
         center_weights: bool = False,
         psi_decay: Optional[float] = None,
         use_cross_entropy: bool = False,
+        psi_rule: str = "kp",
     ) -> "DKPPCN":
         """
         Configure and initialize the DKP network. Calling it again keeps the layers and weights
@@ -197,6 +198,13 @@ class DKPPCN(dy.DirectKPPCNetwork):
             (0.1 to 1) are needed. If None, Psi follows the optimizer's default: no decay with
             SGD, `lmbda` with ADAMW.
 
+        psi_rule:
+            How the feedback weights Psi are learned. "kp" (default) is Kolen-Pollack: Psi follows the
+            hidden activity times the output error. "dfp" is direct feedback propagation: each step Psi
+            moves toward the chain of transposed forward weights, Psi_l = W_l^T Psi_{l+1}, at feedback_rate,
+            and starts on that chain. It costs far more per step (a matrix product per layer), needs the CPU
+            and SGD for Psi, and ignores psi_decay. Experimental.
+
         use_cross_entropy:
             Use softmax cross-entropy error on the output layer: the error is softmax(output) - target
             instead of output - target. That error trains the output weights and is what Psi carries
@@ -231,6 +239,7 @@ class DKPPCN(dy.DirectKPPCNetwork):
         self.set_psi_decay(-1.0 if psi_decay is None else psi_decay)
         self._flags = {"center_weights": center_weights, "psi_decay": psi_decay, "use_cross_entropy": False}
         self.set_use_cross_entropy(use_cross_entropy)
+        self.set_psi_rule(psi_rule)
 
         return self
 
@@ -264,6 +273,17 @@ class DKPPCN(dy.DirectKPPCNetwork):
         super().set_psi_decay(decay)
 
         self._flags["psi_decay"] = None if decay < 0 else decay
+
+    def set_psi_rule(self, rule: str) -> None:
+        """Set how Psi is learned: "kp" (Kolen-Pollack, default) or "dfp" (chain of transposed weights)."""
+        if rule not in ("kp", "dfp"):
+            raise ValueError(f'psi_rule must be "kp" or "dfp", got {rule!r}.')
+        super().set_psi_chain(rule == "dfp")
+
+        if rule == "dfp":  # only stored when non-default, so existing model files stay as they were
+            self._flags["psi_rule"] = rule
+        else:
+            self._flags.pop("psi_rule", None)
 
     def set_use_cross_entropy(self, enabled: bool) -> None:
         """Use softmax cross-entropy error on the output layer (softmax(output) - target)."""
