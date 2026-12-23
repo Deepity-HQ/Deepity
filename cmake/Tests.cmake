@@ -79,6 +79,14 @@ if(DEEPITY_BUILD_TESTS)
     add_test(NAME WeightCenteringVerify COMMAND WeightCenteringVerify)
     list(APPEND DEEPITY_TEST_TARGETS WeightCenteringVerify)
 
+    add_executable(GraphModelAllocVerify tests/tGraphModelAllocVerify.cpp)
+    target_link_libraries(GraphModelAllocVerify PRIVATE Deepity)
+    set_target_properties(GraphModelAllocVerify PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin
+    )
+    add_test(NAME GraphModelAllocVerify COMMAND GraphModelAllocVerify)
+    list(APPEND DEEPITY_TEST_TARGETS GraphModelAllocVerify)
+
     # ModelIO save/load round trip (every W, b and Psi value must survive).
     add_executable(ModelIOVerify tests/tModelIOVerify.cpp)
     target_link_libraries(ModelIOVerify PRIVATE Deepity)
