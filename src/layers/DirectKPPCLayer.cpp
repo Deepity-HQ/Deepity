@@ -451,6 +451,9 @@ void DirectKPPCLayer::UpdateWeights() noexcept
   }
   }
 
+  if (psiChain)
+    return; // Psi follows PsiChainUpdate(), driven by the network
+
   switch (optPsi)
   {
   case OptimizerType::SGD:
@@ -512,6 +515,27 @@ void DirectKPPCLayer::UpdateWeights() noexcept
     break;
   }
   }
+}
+
+void DirectKPPCLayer::PsiChainUpdate(bool exact) noexcept
+{
+  if (layerAbove == nullptr || Psi == nullptr)
+    return;
+
+  const float eta = exact ? 1.0f : fl;
+  const float* psiAbove = layerAbove->GetDirectFeedbackWeights();
+  if (psiAbove == nullptr)
+  {
+    // The layer above is the terminal one, where Psi is the identity, so the target is W^T.
+    for (size_t i = 0; i < size; ++i)
+      for (size_t j = 0; j < nextSize; ++j)
+        Psi[i * psiStride + j] += eta * (W[j * size + i] - Psi[i * psiStride + j]);
+    return;
+  }
+
+  backend->Scale(Psi, size * psiStride, 1.0f - eta);
+  backend->MatMul(/*transA=*/true, /*transB=*/false, (int)size, (int)terminalSize, (int)nextSize, eta, W,
+                  (int)size, psiAbove, (int)layerAbove->GetPsiStride(), 1.0f, Psi, (int)psiStride);
 }
 
 void DirectKPPCLayer::DirectFeedbackUpdate() noexcept

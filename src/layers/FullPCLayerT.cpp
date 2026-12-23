@@ -518,6 +518,13 @@ template <typename T, typename AccumT> void FullPCLayerT<T, AccumT>::UpdateWeigh
   ActivationType dType = ToDerivativeType(activationType);
   backend->ActivationDerivativeIntoAccum(dType, derivScratch.data(), preact, Nout);
   backend->MultiplyIntoAccum(feedbackError.data(), e_above, derivScratch.data(), Nout);
+  // The DFA error (already scaled by f') joins the local one, so W and b take one optimizer step.
+  if (dfaPending)
+  {
+    for (size_t i = 0; i < Nout; ++i)
+      feedbackError[i] += proj[i];
+    dfaPending = false;
+  }
   const AccumT* local_grad = feedbackError.data();
 
   // local_grad's per-batch reduction into grad_b: AccumT to AccumT, no decode needed (SumRows()
@@ -820,6 +827,12 @@ template <typename T, typename AccumT> void FullPCLayerT<T, AccumT>::DirectFeedb
     // method for a product that never touches storage type T.
     for (size_t i = 0; i < Nout; ++i)
       proj[i] *= derivScratch[i];
+  }
+
+  if (feedbackThroughOptimizer)
+  {
+    dfaPending = true; // UpdateWeights() applies it
+    return;
   }
 
   // No optimizer decays this raw accumulate, so it gets its own 1-lmbda decay or W drifts without

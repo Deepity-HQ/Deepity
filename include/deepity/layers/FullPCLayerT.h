@@ -90,6 +90,8 @@ protected:
   std::vector<AccumT> feedbackError; ///< nextSize-shaped scratch, see FullPCLayer's own doc comment, kept at AccumT precision.
   T* Psi = nullptr;  ///< Direct feedback (DFA) weight matrix, shape [size, terminalSize].
   std::vector<AccumT> proj; ///< Scratch buffer for DirectFeedbackUpdate()'s W update.
+  bool feedbackThroughOptimizer = false; ///< The DFA step trains W and b through the optimizer, see SetFeedbackThroughOptimizer().
+  bool dfaPending = false;               ///< proj holds a DFA error for UpdateWeights() to fold into its own.
 
   std::vector<AccumT> grad_W; ///< W's gradient scratch buffer.
   std::vector<AccumT> grad_b; ///< b's gradient scratch buffer.
@@ -331,7 +333,7 @@ public:
   /// the CPU. Not applied on the GPU, where a recorded graph must keep honoring a later rate change.
   bool FeedbackOff() const noexcept
   {
-    return fl == AccumT(0) && backend->GetDeviceType() == DeviceType::DEVICE_CPU;
+    return fl == AccumT(0) && !feedbackThroughOptimizer && backend->GetDeviceType() == DeviceType::DEVICE_CPU;
   }
   /// @brief Zeroes only the momentum buffer, the one state that would leak between batches.
   void ResetMomentum() noexcept;
@@ -438,6 +440,14 @@ public:
   const T* GetDirectFeedbackWeights() const noexcept
   {
     return Psi;
+  }
+  /// @brief When on, DirectFeedbackUpdate() no longer adds a plain SGD step at the feedback rate to W.
+  /// It hands its error to UpdateWeights(), which folds it into the local error, so one optimizer step at
+  /// the learning rate trains W and b. The feedback rate then only drives Psi.
+  void SetFeedbackThroughOptimizer(bool enabled) noexcept
+  {
+    feedbackThroughOptimizer = enabled;
+    dfaPending = false;
   }
   const T* GetBiases() const noexcept
   {

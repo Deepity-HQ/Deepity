@@ -299,6 +299,12 @@ void BindFullPCNetworkT(nb::module_& m, const char* className)
       .def("step", &NetT::Step, "Runs one settling step (calculate_state + update_state) on every layer.")
       .def("set_center_weights", &NetT::SetCenterWeights, nb::arg("enabled"),
            "Re-centers each layer's W rows after every weight update.")
+      .def("set_feedback_through_optimizer", &NetT::SetFeedbackThroughOptimizer, nb::arg("enabled"),
+           "Trains the hidden layers' W and b from the direct-feedback error through the configured optimizer "
+           "at the learning rate; the feedback rate then drives Psi only. CPU only, not combinable with iPC. "
+           "Experimental.")
+      .def("get_feedback_through_optimizer", &NetT::GetFeedbackThroughOptimizer,
+           "Whether the direct-feedback error trains W and b through the optimizer.")
       .def("update_weights", &NetT::UpdateWeights, "Applies weight updates to every layer.")
       .def(
           "set_optimizer",
@@ -1043,6 +1049,10 @@ void bind_networks(nb::module_& m)
            "Sets the weight decay coefficient on every layer.")
       .def("set_psi_decay", &Deep::DirectKPPCNetwork::SetPsiDecay, nb::arg("decay"),
            "Sets Psi's own decay on every layer; negative keeps the legacy behavior.")
+      .def("set_psi_chain", &Deep::DirectKPPCNetwork::SetPsiChain, nb::arg("enabled"),
+           "Psi follows the chain of transposed weights (direct feedback propagation) instead of "
+           "Kolen-Pollack. CPU only, Psi must use SGD.")
+      .def("get_psi_chain", &Deep::DirectKPPCNetwork::GetPsiChain, "Whether Psi follows the transposed-weight chain.")
       .def("set_use_cross_entropy", &Deep::DirectKPPCNetwork::SetUseCrossEntropy, nb::arg("enabled"),
            "Uses softmax cross-entropy error on the terminal layer only. OFF by default.")
       .def(

@@ -63,7 +63,7 @@ void DirectKPPCNetwork::Clamp(const std::vector<float>& input)
 
 bool DirectKPPCNetwork::UseBatchedPath() const noexcept
 {
-  if (batchedRunCount == 0)
+  if (batchedRunCount == 0 || psiChain)
     return false;
 
   // Structural eligibility (width/activation/terminalSize) was already
@@ -397,6 +397,37 @@ void DirectKPPCNetwork::ProjectForward() noexcept
     pair(i);
 }
 
+void DirectKPPCNetwork::PsiChainUpdate(bool exact) noexcept
+{
+  // Bottom-up, so each layer reads the layer above's Psi from before this step.
+  // Setting up the chain from the top (exact) goes the other way, each layer needs the new one above.
+  if (!exact)
+    for (size_t i = 0; i + 1 < layers.size(); ++i)
+      layers[i]->PsiChainUpdate(false);
+  else
+    for (size_t i = layers.size() - 1; i-- > 0;)
+      layers[i]->PsiChainUpdate(true);
+}
+
+void DirectKPPCNetwork::SetPsiChain(bool enabled)
+{
+  if (enabled)
+  {
+    if (device != DeviceType::DEVICE_CPU)
+      throw std::invalid_argument("DirectKPPCNetwork::SetPsiChain(): the chain rule is CPU only for now.");
+    for (auto& layer : layers)
+      if (layer->GetPsiOptimizer() != OptimizerType::SGD)
+        throw std::invalid_argument("DirectKPPCNetwork::SetPsiChain(): Psi must use SGD with the chain rule.");
+  }
+  InvalidateCapturedGraphs();
+  graphCaptured = false;
+  psiChain = enabled;
+  for (auto& layer : layers)
+    layer->SetPsiChain(enabled);
+  if (enabled)
+    PsiChainUpdate(true);
+}
+
 void DirectKPPCNetwork::DirectFeedbackUpdate() noexcept
 {
   if (!UseBatchedPath())
@@ -526,6 +557,8 @@ float DirectKPPCNetwork::TrainStep(const std::vector<float>& x, const std::vecto
   auto trainPass = [&]()
   {
     ProjectForward(); // now inside capture, see note above
+    if (psiChain)
+      PsiChainUpdate(false);
     CalculateTerminalError();
     DirectFeedbackUpdate();
     for (int t = 0; t < inferenceSteps; t++)

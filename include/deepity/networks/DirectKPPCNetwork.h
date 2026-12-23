@@ -190,6 +190,16 @@ public:
       layer->SetPsiDecay(decay);
   }
 
+  /// @brief Selects how Psi is learned. false (default) is Kolen-Pollack, Psi += rate * z^T e. true is
+  /// direct feedback propagation: each step Psi_l moves toward W_l^T Psi_{l+1} (Psi = I at the output),
+  /// and starts on that chain. CPU only, and Psi must use SGD; throws std::invalid_argument otherwise.
+  void SetPsiChain(bool enabled);
+  /// @brief Returns whether Psi follows the transposed-weight chain, see SetPsiChain().
+  bool GetPsiChain() const noexcept
+  {
+    return psiChain;
+  }
+
   /// @brief Uses softmax cross-entropy error on the terminal layer only. Off by default.
   void SetUseCrossEntropy(bool enabled) noexcept
   {
@@ -295,6 +305,8 @@ private:
   bool predictGraphCaptured = false;
   int capturedPredictInferenceSteps = -1;
   bool centerWeights = false;
+  bool psiChain = false; ///< Psi follows the chain of transposed weights, see SetPsiChain().
+  void PsiChainUpdate(bool exact) noexcept;
   static constexpr size_t kPredictGraphSlot = 1;
 
   // --- Batched-GPU fast path (issue #74's DKP-PC depth-scaling result)
