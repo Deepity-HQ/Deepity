@@ -6,6 +6,7 @@
 #include <deepity/graph/Lowering.h>
 #include <deepity/utils/DenormalGuard.h>
 #include <deepity/utils/Optimize.h>
+#include <set>
 #include <stdexcept>
 
 namespace Deep::graph
@@ -168,6 +169,9 @@ struct GraphModel::Impl
   };
   std::deque<Job> jobs;
   size_t steps = 0;
+  void RunStep(int inferenceSteps);
+  std::set<int> captured;
+  bool captureFailed = false;
   int n = 0;
   int pc = 0;
   std::vector<std::vector<int>> inEdges, outEdges;
@@ -1003,6 +1007,7 @@ GraphModel::~GraphModel()
 void GraphModel::SetScalar(const std::string& name, float value)
 {
   impl->scalars.at(name) = value;
+  impl->captured.clear();
   impl->backend->CopyFromHost(impl->scalarDev.at(name), &value, 1);
 }
 
@@ -1117,6 +1122,27 @@ void GraphModel::Seat()
   Run(*impl->backend, impl->seat, true);
 }
 
+void GraphModel::Impl::RunStep(int inferenceSteps)
+{
+  if (inferenceSteps < 1 || fullReset)
+    Run(*backend, reset, true);
+  Run(*backend, project, true);
+  Run(*backend, terminalError, true);
+  if (spec.compat.feedbackBeforeSettle)
+    Run(*backend, feedback, true);
+  for (int k = 0; k < inferenceSteps; ++k)
+  {
+    Run(*backend, settle, k == 0);
+    if (updatesInside)
+      Run(*backend, update, true);
+  }
+  if (!spec.compat.feedbackBeforeSettle)
+    Run(*backend, feedback, true);
+  if (!updatesInside)
+    Run(*backend, update, true);
+  Run(*backend, carry, true);
+}
+
 void GraphModel::TrainStep(const float* x, const float* y, int inferenceSteps)
 {
   Impl& m = *impl;
@@ -1128,23 +1154,27 @@ void GraphModel::TrainStep(const float* x, const float* y, int inferenceSteps)
 
   m.backend->CopyFromHost(m.z.front(), x, m.Elems(0));
   m.backend->CopyFromHost(m.z[last], y, m.Elems(last));
-  if (inferenceSteps < 1 || m.fullReset)
-    Run(*m.backend, m.reset, true);
-  Run(*m.backend, m.project, true);
-  Run(*m.backend, m.terminalError, true);
-  if (m.spec.compat.feedbackBeforeSettle)
-    Run(*m.backend, m.feedback, true);
-  for (int k = 0; k < inferenceSteps; ++k)
+  const bool graphs = m.device == DeviceType::DEVICE_GPU && !m.captureFailed;
+  const int slot = std::max(inferenceSteps, 0);
+  if (graphs && m.captured.count(slot))
+    m.backend->ReplayGraph(slot);
+  else if (graphs)
   {
-    Run(*m.backend, m.settle, k == 0);
-    if (m.updatesInside)
-      Run(*m.backend, m.update, true);
+    m.backend->BeginGraphCapture(slot);
+    m.RunStep(inferenceSteps);
+    if (m.backend->EndGraphCapture(slot))
+    {
+      m.captured.insert(slot);
+      m.backend->ReplayGraph(slot);
+    }
+    else
+    {
+      m.captureFailed = true;
+      m.RunStep(inferenceSteps);
+    }
   }
-  if (!m.spec.compat.feedbackBeforeSettle)
-    Run(*m.backend, m.feedback, true);
-  if (!m.updatesInside)
-    Run(*m.backend, m.update, true);
-  Run(*m.backend, m.carry, true);
+  else
+    m.RunStep(inferenceSteps);
   m.backend->Synchronize();
   ++m.steps;
   for (const auto& job : m.jobs)
