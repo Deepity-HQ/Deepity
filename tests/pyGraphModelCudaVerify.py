@@ -9,6 +9,7 @@ import time
 import numpy as np
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+import deepity as dp  # noqa: E402
 from deepity import dy  # noqa: E402
 from rework import cases  # noqa: E402
 
@@ -84,28 +85,52 @@ compare("streaming with a carried state", cases.streaming_spec(3, 4, 2), 3, 2)
 DIAMOND = [("x", 5, "linear"), ("a", 6, "tanh"), ("b", 6, "tanh"), ("c", 7, "tanh"), ("y", 3, "linear")]
 compare("diamond graph", cases.graph_spec(DIAMOND, [("x", "a"), ("x", "b"), ("a", "c"), ("b", "c"), ("c", "y")], opt="adamw", lr=1e-3), 4, 2)
 
-m = dy.GraphModel(cases.fullpcn_spec(S, A, feedback="off"), 4, "cuda")
-m.set_scalar("lr", 0.0)
-w0 = m.get_param("W0").copy()
-rng = np.random.default_rng(0)
-m.train_step(*data(cases.fullpcn_spec(S, A, feedback="off"), 4, rng), 2)
-check("a rate set to zero freezes the weights on the GPU", np.array_equal(w0, m.get_param("W0")))
-m.set_scalar("lr", 0.05)
-m.train_step(*data(cases.fullpcn_spec(S, A, feedback="off"), 4, rng), 2)
-check("a rate raised afterwards takes effect without a rebuild", not np.array_equal(w0, m.get_param("W0")))
+RATE_SPEC = cases.fullpcn_spec(S, A, feedback="off")
+for capture in ("0", "1"):
+    os.environ["DEEPITY_GRAPH_CAPTURE"] = capture
+    mode = "graph capture" if capture == "1" else "eager launches"
+    rng = np.random.default_rng(0)
+    m = dy.GraphModel(RATE_SPEC, 4, "cuda")
+    for k, shape in RATE_SPEC["params"].items():
+        m.set_param(k, rng.normal(scale=0.3, size=shape).astype(np.float32).ravel())
+    m.seat()
+    names = list(RATE_SPEC["params"])
+    before = {k: m.get_param(k).copy() for k in names}
+    for rate in ("lr", "decay", "fl"):
+        m.set_scalar(rate, 0.0)
+    m.train_step(*data(RATE_SPEC, 4, rng), 2)
+    check(f"({mode}) zeroing lr, decay and fl freezes every parameter", all(np.array_equal(before[k], m.get_param(k)) for k in names))
+    m.set_scalar("lr", 0.05)
+    m.train_step(*data(RATE_SPEC, 4, rng), 2)
+    check(f"({mode}) a rate raised afterwards takes effect", any(not np.array_equal(before[k], m.get_param(k)) for k in names))
 
 if "--time" in sys.argv:
-    spec = cases.fullpcn_spec([784, 512, 512, 10], ["tanh", "tanh", "linear"], opt="adamw", loss="ce", feedback="off", lr=1e-3)
+    sizes, acts = [784, 512, 512, 10], ["tanh", "tanh", "linear"]
+    spec = cases.fullpcn_spec(sizes, acts, opt="adamw", loss="ce", feedback="off", lr=1e-3)
+    layers = lambda: [l for i in range(3) for l in (dp.Linear(sizes[i], sizes[i + 1]), *([dp.TanH()] if i < 2 else []))]
+
+    def per_step(step, x, y):
+        for _ in range(5):
+            step(x, y)
+        t = time.perf_counter()
+        for _ in range(30):
+            step(x, y)
+        return (time.perf_counter() - t) / 30 * 1e3
+
     for B in (1, 250, 1000):
+        x, y = data(spec, B, np.random.default_rng(0))
+        rows = []
         for dev in ("cpu", "cuda"):
-            m = dy.GraphModel(spec, B, dev)
-            rng = np.random.default_rng(0)
-            x, y = data(spec, B, rng)
-            for _ in range(3):
-                m.train_step(x, y, 2)
-            t = time.perf_counter()
-            for _ in range(20):
-                m.train_step(x, y, 2)
-            print(f"time: batch {B:5d} {dev:4s} {(time.perf_counter() - t) / 20 * 1e3:8.2f} ms per train step (T=2)")
+            for capture in ("0", "1") if dev == "cuda" else ("0",):
+                os.environ["DEEPITY_GRAPH_CAPTURE"] = capture
+                m = dy.GraphModel(spec, B, dev)
+                label = "GraphModel cpu" if dev == "cpu" else f"GraphModel cuda, {'graph capture' if capture == '1' else 'eager launches'}"
+                rows.append((label, per_step(lambda a, b: m.train_step(a, b, 2), x, y)))
+        net = dp.FullPCN(*layers(), batch_size=B, device="cuda")
+        net.configure(seed=5, learning_rate=1e-3, inference_rate=0.1, optimizer="AdamW", use_cross_entropy=True)
+        xs, ys = (x, y) if B > 1 else (x[0], y[0])
+        rows.append(("FullPCN cuda", per_step(lambda a, b: net.train_step(xs, ys, inference_steps=2), x, y)))
+        for label, ms in rows:
+            print(f"time: batch {B:5d} {label:38s} {ms:8.3f} ms per train step (T=2)")
 
 sys.exit(1 if fails else 0)
