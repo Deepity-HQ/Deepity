@@ -40,6 +40,17 @@ def data(spec, B, rng):
 
 
 def compare(name, spec, B, T, steps=15):
+    for capture in ("0", "1"):
+        os.environ["DEEPITY_GRAPH_CAPTURE"] = capture
+        label = name + (" (graph capture)" if capture == "1" else " (eager launches)")
+        try:
+            compare_once(label, spec, B, T, steps)
+        except RuntimeError as err:
+            check(f"{label}: {str(err)[:140]}", False)
+            return
+
+
+def compare_once(name, spec, B, T, steps):
     rng = np.random.default_rng(3)
     init = {k: rng.normal(scale=0.3, size=v).astype(np.float32) for k, v in spec["params"].items()}
     models = [dy.GraphModel(spec, B, dev) for dev in ("cpu", "cuda")]

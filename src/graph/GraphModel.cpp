@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <cstdint>
+#include <cstdlib>
 #include <deque>
 #include <deepity/backend/BackendT.h>
 #include <deepity/graph/GraphModel.h>
@@ -952,6 +953,9 @@ GraphModel::GraphModel(const GraphSpec& spec, size_t batchSize, DeviceType devic
   m.device = device;
   m.backend = CreateBackendT<float, float>(device);
   m.batch = batchSize;
+  m.backend->PrepareForBatchSize(batchSize);
+  if (const char* capture = std::getenv("DEEPITY_GRAPH_CAPTURE"))
+    m.captureFailed = std::string(capture) == "0";
   m.spec = spec;
   m.scalars = spec.scalars;
   m.Normalize();
