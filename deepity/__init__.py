@@ -3,7 +3,13 @@ network library. Import network classes (e.g. `FullPCN`, `SimplePCN`)
 and architecture building blocks (`Linear`, `ReLU`, `Convolution`, ...)
 directly from `deepity`."""
 
+import os
 from importlib.metadata import PackageNotFoundError, version
+
+# OpenMP reads these once, when the compiled module loads. One thread per core, packed together,
+# beat the OS's own placement by 20-35% on a hybrid CPU. A value the user set still wins.
+os.environ.setdefault("OMP_PLACES", "cores")
+os.environ.setdefault("OMP_PROC_BIND", "close")
 
 try:
     # Reads the installed distribution's metadata (pyproject.toml's

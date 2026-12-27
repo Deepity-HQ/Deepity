@@ -43,6 +43,7 @@ double OpElements(const Op& o)
     return 2.0 * o.n * (o.kind == OpKind::AddBias ? o.M : 1);
   case OpKind::Mul:
   case OpKind::Error:
+  case OpKind::ActDerivMul:
     return 3.0 * o.n;
   case OpKind::ErrorCE:
     return 3.0 * o.M * o.N;
@@ -51,6 +52,8 @@ double OpElements(const Op& o)
   case OpKind::Adam:
   case OpKind::AdamW:
     return 5.0 * o.n;
+  case OpKind::AdamOuter:
+    return 4.0 * (double)o.M * o.N;
   case OpKind::IncCounter:
     return 1.0;
   }
@@ -89,6 +92,9 @@ void Run(Backend& be, const std::vector<Op>& ops, bool first)
     case OpKind::ActDeriv:
       be.ActivationDerivativeIntoAccum(ToDerivativeType(op.act), op.dst, op.a, op.n);
       break;
+    case OpKind::ActDerivMul:
+      be.TryMultiplyActivationDerivativeFromActivated(ToDerivativeType(op.act), op.dst, op.a, op.b, op.n);
+      break;
     case OpKind::Mul:
       be.MultiplyIntoAccum(op.dst, op.a, op.b, op.n);
       break;
@@ -112,6 +118,10 @@ void Run(Backend& be, const std::vector<Op>& ops, bool first)
       break;
     case OpKind::Adam:
       be.AdamStep(op.dst, op.a, op.b, op.c, op.n, op.counter, op.scalarDev);
+      break;
+    case OpKind::AdamOuter:
+      be.AdamStepOuterProduct(op.dst, op.a, op.d, (size_t)op.M, (size_t)op.N, op.c0, op.b, op.c,
+                              op.counter, op.scalarDev, op.decay ? *op.decay : 0.0f);
       break;
     case OpKind::AdamW:
       be.AdamWStep(op.dst, op.a, op.b, op.c, op.n, op.counter, op.scalarDev, *op.decay);
@@ -195,6 +205,8 @@ struct GraphModel::Impl
   std::vector<std::vector<Op>*> Programs();
   /// Appends the prediction of state `s` from its in-edges, then its activation.
   void Forward(std::vector<Op>& v, int s, bool skipFirst);
+  /// Removes the pre-activation copies that nothing reads.
+  void DropUnreadPre();
   bool Cached(int s) const;
   float* Temp(size_t elems);
   float* Persistent(size_t elems);
@@ -452,6 +464,23 @@ void GraphModel::Impl::Forward(std::vector<Op>& v, int s, bool skipFirst)
       v[k].skipFirst = true;
 }
 
+void GraphModel::Impl::DropUnreadPre()
+{
+  std::set<const float*> read;
+  for (auto* program : Programs())
+    for (const Op& o : *program)
+      read.insert({o.a, o.b, o.c});
+  for (int s = 1; s <= n; ++s)
+  {
+    if (read.count(pre[s]))
+      continue;
+    for (auto* program : Programs())
+      program->erase(std::remove_if(program->begin(), program->end(),
+                                    [&](const Op& o) { return o.kind == OpKind::Copy && o.dst == pre[s]; }),
+                     program->end());
+  }
+}
+
 void GraphModel::Impl::Plan()
 {
   auto find = [&](const float* p) -> TempBuf*
@@ -467,7 +496,7 @@ void GraphModel::Impl::Plan()
   for (auto* program : Programs())
     for (Op& o : *program)
     {
-      for (const float* p : {o.dst, o.a, o.b, o.c})
+      for (const float* p : {o.dst, o.a, o.b, o.c, o.d})
         if (TempBuf* t = find(p))
         {
           t->first = std::min(t->first, clock);
@@ -648,6 +677,30 @@ float* Builder::Error(int state) const
 float* Builder::Pre(int state) const
 {
   return m.pre[state];
+}
+
+bool Builder::SupportsAdamOuterProduct() const
+{
+  return m.backend->SupportsAdamStepOuterProduct();
+}
+
+void Builder::ErrorTimesDerivative(Phase phase, int state, const float* err, float* dst)
+{
+  const ActivationType act = m.spec.states[state].act;
+  const bool residual = std::any_of(
+      m.inEdges[state].begin(), m.inEdges[state].end(), [&](int i) { return m.spec.edges[i].residual; });
+  if (!residual && m.backend->SupportsActivationDerivativeFromActivated(ToDerivativeType(act)))
+  {
+    Op& fused = Emit(phase, OpKind::ActDerivMul);
+    fused.dst = dst, fused.a = const_cast<float*>(err), fused.b = m.mu[state];
+    fused.n = Elems(state), fused.act = act;
+    return;
+  }
+  float* deriv = Temp(Elems(state));
+  Op& d = Emit(phase, OpKind::ActDeriv);
+  d.dst = deriv, d.a = m.pre[state], d.n = Elems(state), d.act = act;
+  Op& mul = Emit(phase, OpKind::Mul);
+  mul.dst = dst, mul.a = const_cast<float*>(err), mul.b = deriv, mul.n = Elems(state);
 }
 
 float* Builder::Mu(int state) const
@@ -892,13 +945,8 @@ void GraphModel::Impl::Compile()
     const int dst = ed.dst;
     if (temporal && std::any_of(rule.error.begin(), rule.error.end(), [](const ErrorTerm& t) { return t.kind != "local"; }))
       throw std::invalid_argument("GraphModel: a temporal edge learns from its local error only");
-    float* deriv = Temp(Elems(dst));
     float* local = Temp(Elems(dst));
-
-    Op& d = b.Emit(Phase::Update, OpKind::ActDeriv);
-    d.dst = deriv, d.a = pre[dst], d.n = Elems(dst), d.act = spec.states[dst].act;
-    Op& m = b.Emit(Phase::Update, OpKind::Mul);
-    m.dst = local, m.a = e[dst], m.b = deriv, m.n = Elems(dst);
+    b.ErrorTimesDerivative(Phase::Update, dst, e[dst], local);
     for (const ErrorTerm& t : rule.error)
       if (const auto& hook = registry.ErrorTermKind(t.kind).contribute)
         hook(b, TermContext{k, rule, t}, local);
@@ -963,6 +1011,7 @@ GraphModel::GraphModel(const GraphSpec& spec, size_t batchSize, DeviceType devic
 
   m.Layout();
   m.Compile();
+  m.DropUnreadPre();
   m.Plan();
   m.Summarize();
 
@@ -975,7 +1024,7 @@ GraphModel::GraphModel(const GraphSpec& spec, size_t batchSize, DeviceType devic
   for (auto* program : m.Programs())
     for (Op& o : *program)
     {
-      o.dst = m.Remap(o.dst), o.a = m.Remap(o.a), o.b = m.Remap(o.b), o.c = m.Remap(o.c);
+      o.dst = m.Remap(o.dst), o.a = m.Remap(o.a), o.b = m.Remap(o.b), o.c = m.Remap(o.c), o.d = m.Remap(o.d);
       o.scalarDev = m.Remap(const_cast<float*>(o.scalarDev));
       o.counter = reinterpret_cast<int*>(m.Remap(reinterpret_cast<float*>(o.counter)));
     }

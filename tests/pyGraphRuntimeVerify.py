@@ -297,6 +297,11 @@ D_EDGES = [("x", "a"), ("x", "b"), ("a", "c"), ("b", "c"), ("c", "y")]
 graph_case("diamond, hidden join", cases.graph_spec(DIAMOND, D_EDGES), 4, 3, steps=12)
 graph_case("diamond, AdamW, cross-entropy", cases.graph_spec(DIAMOND, D_EDGES, opt="adamw", loss="ce"), 3, 2)
 graph_case("diamond, T=0", cases.graph_spec(DIAMOND, D_EDGES), 2, 0)
+NARROW = [("x", 5, "linear"), ("a", 6, "tanh"), ("y", 1, "linear")]
+graph_case("one-wide terminal, batch 1", cases.graph_spec(NARROW, [("x", "a"), ("a", "y")]), 1, 2)
+graph_case("one-wide terminal, batch 3", cases.graph_spec(NARROW, [("x", "a"), ("a", "y")]), 3, 2)
+SIG = [("x", 5, "linear"), ("a", 6, "sigmoid"), ("y", 3, "linear")]
+graph_case("sigmoid hidden state", cases.graph_spec(SIG, [("x", "a"), ("a", "y")]), 4, 3)
 graph_case("diamond, iPC", cases.graph_spec(DIAMOND, D_EDGES, ipc=True), 2, 2)
 graph_case("diamond, direct feedback", cases.graph_spec(DIAMOND, D_EDGES, feedback=True), 2, 2)
 SKIP = [("x", 5, "linear"), ("h1", 6, "tanh"), ("h2", 6, "tanh"), ("y", 3, "linear")]

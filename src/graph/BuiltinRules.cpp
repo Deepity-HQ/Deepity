@@ -45,10 +45,19 @@ void LowerAdam(Builder& b, Phase phase, const OptSpec& opt, std::vector<StepPara
   b.Emit(phase, OpKind::IncCounter).counter = counter;
   for (StepParam& q : params)
   {
-    float* g = b.Temp(q.n);
-    EmitGradient(b, phase, q.grad, g, -1.0f);
     float* m = b.Slot("opt/" + q.name + ".m", q.n);
     float* v = b.Slot("opt/" + q.name + ".v", q.n);
+    if (!q.grad.sumRows && q.grad.K == 1 && b.SupportsAdamOuterProduct())
+    {
+      Op& st = b.Emit(phase, OpKind::AdamOuter);
+      st.dst = q.ptr, st.a = q.grad.a, st.d = q.grad.b, st.b = m, st.c = v;
+      st.M = q.grad.M, st.N = q.grad.N, st.c0 = -1.0f;
+      st.counter = counter, st.scalarDev = b.ScalarDevice(opt.lr);
+      st.decay = decoupled && q.decays ? decay : nullptr;
+      continue;
+    }
+    float* g = b.Temp(q.n);
+    EmitGradient(b, phase, q.grad, g, -1.0f);
     Op& st = b.Emit(phase, decoupled && q.decays ? OpKind::AdamW : OpKind::Adam);
     st.dst = q.ptr, st.a = g, st.b = m, st.c = v, st.n = q.n;
     st.counter = counter, st.scalar = lr, st.scalarDev = b.ScalarDevice(opt.lr), st.decay = decay;
@@ -78,7 +87,6 @@ void LowerFeedback(Builder& b, const TermContext& ctx)
   const int B = b.Batch();
 
   float* projRaw = b.Temp(b.Elems(dst));
-  float* deriv = b.Temp(b.Elems(dst));
   float* proj = b.Temp(b.Elems(dst));
   float* gradW = sum ? nullptr : b.Temp(b.ParamElems(ed.W));
   b.Shared("proj" + std::to_string(ctx.edge)) = proj;
@@ -88,10 +96,7 @@ void LowerFeedback(Builder& b, const TermContext& ctx)
   pr.tB = true;
   pr.M = B, pr.N = (int)b.Width(dst), pr.K = (int)b.Width(n);
   pr.a = b.Error(n), pr.b = b.Param(t.via), pr.dst = projRaw;
-  Op& d = b.Emit(Phase::Feedback, OpKind::ActDeriv);
-  d.dst = deriv, d.a = b.Pre(dst), d.n = b.Elems(dst), d.act = b.Spec().states[dst].act;
-  Op& m = b.Emit(Phase::Feedback, OpKind::Mul);
-  m.dst = proj, m.a = projRaw, m.b = deriv, m.n = b.Elems(dst);
+  b.ErrorTimesDerivative(Phase::Feedback, dst, projRaw, proj);
   b.Guard(Phase::Feedback, from, fl);
   if (sum)
     return;
@@ -231,12 +236,8 @@ void LowerSettle(Builder& b, bool ipc)
       needed = !spec.edges[i].temporal && spec.edges[i].dst == d && spec.edges[i].src != 0;
     if (!needed)
       continue;
-    float* deriv = b.Temp(b.Elems(d));
     local[d] = b.Temp(b.Elems(d));
-    Op& dv = b.Emit(Phase::Settle, OpKind::ActDeriv);
-    dv.dst = deriv, dv.a = b.Pre(d), dv.n = b.Elems(d), dv.act = spec.states[d].act;
-    Op& m = b.Emit(Phase::Settle, OpKind::Mul);
-    m.dst = local[d], m.a = b.Error(d), m.b = deriv, m.n = b.Elems(d);
+    b.ErrorTimesDerivative(Phase::Settle, d, b.Error(d), local[d]);
   }
   for (int s : b.Order())
   {

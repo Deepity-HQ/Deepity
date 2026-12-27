@@ -457,7 +457,7 @@ template <class D, class V> HWY_API V ActivationForwardHwy(D d, V z, ActivationT
   switch (type)
   {
   case ActivationType::RELU:
-    return hn::IfThenElseZero(hn::Gt(z, hn::Zero(d)), z);
+    return hn::Max(z, hn::Zero(d));
   case ActivationType::GELU:
   {
     constexpr float kGeluAlpha = 0.7978845608028654f;
@@ -828,6 +828,48 @@ void AdamWStepChunkHwy(float* param, const float* grad, float* m, float* v, size
     param[i] -= stepSize * m[i] / (std::sqrt(v[i]) + eps);
   }
 }
+
+void AdamWRank1RowsHwy(float* param, const float* x, const float* y, size_t cols, size_t rowStart,
+                       size_t rowEnd, float scale, float* m, float* v, float stepSize, float beta1,
+                       float beta2, float eps, float lrWeightDecay)
+{
+  const hn::ScalableTag<float> d;
+  const size_t lanes = hn::Lanes(d);
+  const auto vb1 = hn::Set(d, beta1), vb1c = hn::Set(d, 1.0f - beta1);
+  const auto vb2 = hn::Set(d, beta2), vb2c = hn::Set(d, 1.0f - beta2);
+  const auto vlrwd = hn::Set(d, lrWeightDecay);
+  const auto vstep = hn::Set(d, stepSize), veps = hn::Set(d, eps);
+
+  for (size_t r = rowStart; r < rowEnd; ++r)
+  {
+    const float gi = scale * x[r];
+    const auto vgi = hn::Set(d, gi);
+    float* p_row = param + r * cols;
+    float* m_row = m + r * cols;
+    float* v_row = v + r * cols;
+    size_t j = 0;
+    for (; j + lanes <= cols; j += lanes)
+    {
+      auto g = hn::Mul(vgi, hn::LoadU(d, y + j));
+      auto mv = hn::MulAdd(vb1, hn::LoadU(d, m_row + j), hn::Mul(vb1c, g));
+      auto vv = hn::MulAdd(vb2, hn::LoadU(d, v_row + j), hn::Mul(vb2c, hn::Mul(g, g)));
+      hn::StoreU(mv, d, m_row + j);
+      hn::StoreU(vv, d, v_row + j);
+      auto p = hn::LoadU(d, p_row + j);
+      p = hn::Sub(p, hn::Mul(vlrwd, p));
+      p = hn::Sub(p, hn::Div(hn::Mul(vstep, mv), hn::Add(hn::Sqrt(vv), veps)));
+      hn::StoreU(p, d, p_row + j);
+    }
+    for (; j < cols; ++j)
+    {
+      const float g = gi * y[j];
+      m_row[j] = beta1 * m_row[j] + (1.0f - beta1) * g;
+      v_row[j] = beta2 * v_row[j] + (1.0f - beta2) * (g * g);
+      p_row[j] -= lrWeightDecay * p_row[j];
+      p_row[j] -= stepSize * m_row[j] / (std::sqrt(v_row[j]) + eps);
+    }
+  }
+}
 } // namespace HWY_NAMESPACE
 } // namespace Deep
 HWY_AFTER_NAMESPACE();
@@ -846,6 +888,7 @@ HWY_EXPORT(ComputeSoftmaxCrossEntropyErrorRowHwy);
 HWY_EXPORT(ComputeErrorAndActivationChunkHwy);
 HWY_EXPORT(AdamStepChunkHwy);
 HWY_EXPORT(AdamWStepChunkHwy);
+HWY_EXPORT(AdamWRank1RowsHwy);
 HWY_EXPORT(AdamStepF16Hwy);
 HWY_EXPORT(AdamWStepF16Hwy);
 HWY_EXPORT(ActivationF16Hwy);
@@ -921,6 +964,15 @@ void AdamWStepChunkDispatch(float* param, const float* grad, float* m, float* v,
 {
   HWY_DYNAMIC_DISPATCH(AdamWStepChunkHwy)(param, grad, m, v, start, end, stepSize, beta1, beta2, eps,
                                           lrWeightDecay);
+}
+
+void AdamWRank1RowsDispatch(float* param, const float* x, const float* y, size_t cols,
+                            size_t rowStart, size_t rowEnd, float scale, float* m, float* v,
+                            float stepSize, float beta1, float beta2, float eps,
+                            float lrWeightDecay) noexcept
+{
+  HWY_DYNAMIC_DISPATCH(AdamWRank1RowsHwy)(param, x, y, cols, rowStart, rowEnd, scale, m, v,
+                                          stepSize, beta1, beta2, eps, lrWeightDecay);
 }
 
 void AdamStepF16Dispatch(hwy::float16_t* param, const float* grad, float* m, float* v,

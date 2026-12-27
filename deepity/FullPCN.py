@@ -436,6 +436,11 @@ class FullPCN:
 
     def _set_feedback_through_optimizer(self, enabled: bool) -> None:
         """Turn the option on or off. The flag is only stored when on, so existing model files stay as they were."""
+        if not hasattr(self._impl, "set_feedback_through_optimizer"):
+            if enabled:
+                raise ValueError("feedback_through_optimizer is not available on device='cuda' yet.")
+            self._flags.pop("feedback_through_optimizer", None)
+            return
         self._impl.set_feedback_through_optimizer(enabled)
         if enabled:
             self._flags["feedback_through_optimizer"] = True

@@ -121,6 +121,43 @@ void CPUBackendT<T, AccumT>::RandomizeUniform(T* buf, size_t n, AccumT min, Accu
   }
 }
 
+namespace
+{
+inline void Gemv(CBLAS_TRANSPOSE t, int rows, int cols, float alpha, const float* A, int lda,
+                 const float* x, int incx, float beta, float* y, int incy) noexcept
+{
+  cblas_sgemv(CblasRowMajor, t, rows, cols, alpha, A, lda, x, incx, beta, y, incy);
+}
+
+inline void Gemv(CBLAS_TRANSPOSE t, int rows, int cols, double alpha, const double* A, int lda,
+                 const double* x, int incx, double beta, double* y, int incy) noexcept
+{
+  cblas_dgemv(CblasRowMajor, t, rows, cols, alpha, A, lda, x, incx, beta, y, incy);
+}
+
+/// A product with one row (M == 1) or one column (N == 1) as a matrix-vector call. sgemm would
+/// repack the whole weight matrix on every call to use it once.
+template <typename F>
+void MatVec(bool transA, bool transB, int M, int N, int K, F alpha, const F* A, int lda, const F* B,
+            int ldb, F beta, F* C, int ldc) noexcept
+{
+  if (M == 1)
+  {
+    const int incx = transA ? lda : 1;
+    if (transB)
+      Gemv(CblasNoTrans, N, K, alpha, B, ldb, A, incx, beta, C, 1);
+    else
+      Gemv(CblasTrans, K, N, alpha, B, ldb, A, incx, beta, C, 1);
+    return;
+  }
+  const int incx = transB ? 1 : ldb;
+  if (transA)
+    Gemv(CblasTrans, K, M, alpha, A, lda, B, incx, beta, C, ldc);
+  else
+    Gemv(CblasNoTrans, M, K, alpha, A, lda, B, incx, beta, C, ldc);
+}
+} // namespace
+
 template <typename T, typename AccumT>
 void CPUBackendT<T, AccumT>::MatMul(bool transA, bool transB, int M, int N, int K, AccumT alpha,
                                     const T* A, int lda, const T* B, int ldb, AccumT beta, T* C,
@@ -128,12 +165,22 @@ void CPUBackendT<T, AccumT>::MatMul(bool transA, bool transB, int M, int N, int 
 {
   if constexpr (std::is_same_v<T, float>)
   {
+    if (M == 1 || N == 1)
+    {
+      MatVec(transA, transB, M, N, K, (float)alpha, A, lda, B, ldb, (float)beta, C, ldc);
+      return;
+    }
     cblas_sgemm(CblasRowMajor, transA ? CblasTrans : CblasNoTrans,
                 transB ? CblasTrans : CblasNoTrans, M, N, K, (float)alpha, A, lda, B, ldb,
                 (float)beta, C, ldc);
   }
   else if constexpr (std::is_same_v<T, double>)
   {
+    if (M == 1 || N == 1)
+    {
+      MatVec(transA, transB, M, N, K, (double)alpha, A, lda, B, ldb, (double)beta, C, ldc);
+      return;
+    }
     cblas_dgemm(CblasRowMajor, transA ? CblasTrans : CblasNoTrans,
                 transB ? CblasTrans : CblasNoTrans, M, N, K, (double)alpha, A, lda, B, ldb,
                 (double)beta, C, ldc);
@@ -557,6 +604,70 @@ void CPUBackendT<T, AccumT>::ActivationDerivativeIntoAccum(ActivationType type, 
   {
     for (size_t i = 0; i < n; ++i)
       dst[i] = ActivationDerivativeScalarT<AccumT>(type, hwy::ConvertScalarTo<AccumT>(src[i]));
+  }
+}
+
+template <typename T, typename AccumT>
+bool CPUBackendT<T, AccumT>::SupportsAdamStepOuterProduct() const noexcept
+{
+  return std::is_same_v<T, float> && std::is_same_v<AccumT, float>;
+}
+
+template <typename T, typename AccumT>
+void CPUBackendT<T, AccumT>::AdamStepOuterProduct(T* param, const T* x, const T* y, size_t rows,
+                                                  size_t cols, AccumT scale, AccumT* m, AccumT* v,
+                                                  const int* t, const AccumT* lr,
+                                                  AccumT weightDecay) noexcept
+{
+  if constexpr (std::is_same_v<T, float> && std::is_same_v<AccumT, float>)
+  {
+    const float beta1 = 0.9f, beta2 = 0.999f, eps = 1e-8f;
+    const float beta1_t = 1.0f - Sleef_powf_u10(beta1, static_cast<float>(*t));
+    const float beta2_t = 1.0f - Sleef_powf_u10(beta2, static_cast<float>(*t));
+    const float stepSize = *lr * Sleef_sqrtf(beta2_t) / beta1_t;
+    const float lrWeightDecay = *lr * weightDecay;
+    if (rows * cols > 100000 && !omp_in_parallel())
+    {
+#pragma omp parallel
+      {
+        const int nt = omp_get_num_threads(), tid = omp_get_thread_num();
+        AdamWRank1RowsDispatch(param, x, y, cols, rows * tid / nt, rows * (tid + 1) / nt, scale, m,
+                               v, stepSize, beta1, beta2, eps, lrWeightDecay);
+      }
+    }
+    else
+      AdamWRank1RowsDispatch(param, x, y, cols, 0, rows, scale, m, v, stepSize, beta1, beta2, eps,
+                             lrWeightDecay);
+  }
+}
+
+template <typename T, typename AccumT>
+bool CPUBackendT<T, AccumT>::SupportsActivationDerivativeFromActivated(
+    ActivationType dType) const noexcept
+{
+  if constexpr (std::is_same_v<T, float> && std::is_same_v<AccumT, float>)
+    return dType == ActivationType::dTANH || dType == ActivationType::dSIGMOID;
+  return false;
+}
+
+template <typename T, typename AccumT>
+void CPUBackendT<T, AccumT>::TryMultiplyActivationDerivativeFromActivated(
+    ActivationType dType, AccumT* dst, const T* a, const T* activated, size_t n) noexcept
+{
+  if constexpr (std::is_same_v<T, float> && std::is_same_v<AccumT, float>)
+  {
+    if (dType == ActivationType::dTANH)
+    {
+#pragma omp parallel for schedule(static) if (n > 100000 && !omp_in_parallel())
+      for (size_t i = 0; i < n; ++i)
+        dst[i] = a[i] * (1.0f - activated[i] * activated[i]);
+    }
+    else
+    {
+#pragma omp parallel for schedule(static) if (n > 100000 && !omp_in_parallel())
+      for (size_t i = 0; i < n; ++i)
+        dst[i] = a[i] * activated[i] * (1.0f - activated[i]);
+    }
   }
 }
 

@@ -130,6 +130,13 @@ void AdamWStepChunkDispatch(float* param, const float* grad, float* m, float* v,
                             size_t end, float stepSize, float beta1, float beta2, float eps,
                             float lrWeightDecay) noexcept;
 
+/// AdamW over rows [rowStart, rowEnd) of a rows x cols parameter whose gradient is the outer
+/// product scale * x[row] * y[col]; the gradient is never stored.
+void AdamWRank1RowsDispatch(float* param, const float* x, const float* y, size_t cols,
+                            size_t rowStart, size_t rowEnd, float scale, float* m, float* v,
+                            float stepSize, float beta1, float beta2, float eps,
+                            float lrWeightDecay) noexcept;
+
 /// @copydoc Deep::IComputeBackendT::AdamStep
 /// @note f16-specific, see this file's own top comment. `grad`/`m`/`v`
 /// are already AccumT=float (the usual wider-accumulator convention),

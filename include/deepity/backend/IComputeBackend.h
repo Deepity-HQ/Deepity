@@ -316,6 +316,22 @@ public:
   virtual void ActivationDerivativeIntoAccum(ActivationType type, AccumT* dst, const T* src,
                                              size_t n) noexcept = 0;
 
+  /// @brief Whether TryMultiplyActivationDerivativeFromActivated() handles @p dType.
+  virtual bool SupportsActivationDerivativeFromActivated(ActivationType dType) const noexcept
+  {
+    (void)dType;
+    return false;
+  }
+  /// @brief dst[i] = a[i] * f'(x[i]) where only the activated value activated[i] = f(x[i]) is
+  /// given, and neither input is overwritten. Only valid where
+  /// SupportsActivationDerivativeFromActivated() returned true.
+  virtual void TryMultiplyActivationDerivativeFromActivated(ActivationType dType, AccumT* dst,
+                                                           const T* a, const T* activated,
+                                                           size_t n) noexcept
+  {
+    (void)dType, (void)dst, (void)a, (void)activated, (void)n;
+  }
+
   // Fused PC-specific ops
 
   /// @brief One settling step's state update with momentum:
@@ -523,6 +539,21 @@ public:
                          const int* t, const AccumT* lr, AccumT weightDecay,
                          AccumT beta1 = AccumT(0.9), AccumT beta2 = AccumT(0.999),
                          AccumT eps = AccumT(1e-8)) noexcept = 0;
+
+  /// @brief Whether AdamStepOuterProduct() is available.
+  virtual bool SupportsAdamStepOuterProduct() const noexcept
+  {
+    return false;
+  }
+  /// @brief AdamW step on a rows x cols matrix whose gradient is scale * x[r] * y[c], the
+  /// gradient of one sample, without storing it. weightDecay 0 is plain Adam.
+  virtual void AdamStepOuterProduct(T* param, const T* x, const T* y, size_t rows, size_t cols,
+                                    AccumT scale, AccumT* m, AccumT* v, const int* t,
+                                    const AccumT* lr, AccumT weightDecay) noexcept
+  {
+    (void)param, (void)x, (void)y, (void)rows, (void)cols, (void)scale, (void)m, (void)v, (void)t,
+        (void)lr, (void)weightDecay;
+  }
 
   /// @brief Which device this backend instance runs on.
   virtual DeviceType GetDeviceType() const noexcept = 0;

@@ -12,6 +12,7 @@ enum class OpKind
   AddBias,
   Act,
   ActDeriv,
+  ActDerivMul,
   Mul,
   Axpy,
   Scale,
@@ -20,7 +21,8 @@ enum class OpKind
   SumRows,
   IncCounter,
   Adam,
-  AdamW
+  AdamW,
+  AdamOuter
 };
 
 /// @brief One backend call with its buffers bound. A rate is read from `scalar` when the op runs, as
@@ -32,6 +34,7 @@ struct Op
   float* a = nullptr;
   float* b = nullptr;
   float* c = nullptr;
+  float* d = nullptr;
   size_t n = 0;
   int M = 0, N = 0, K = 0;
   bool tA = false, tB = false;

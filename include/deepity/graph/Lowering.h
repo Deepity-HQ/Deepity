@@ -67,6 +67,11 @@ public:
   float* State(int state) const;
   float* Error(int state) const;
   float* Pre(int state) const;
+  /// Whether the backend can step Adam on a one-sample gradient without storing it.
+  bool SupportsAdamOuterProduct() const;
+  /// Emits dst = err * f'(x) for a state, from its activation when the backend can and from
+  /// its pre-activation otherwise.
+  void ErrorTimesDerivative(Phase phase, int state, const float* err, float* dst);
   float* Mu(int state) const;
   /// Non-input states in an order where every state comes after the states that predict it.
   const std::vector<int>& Order() const;

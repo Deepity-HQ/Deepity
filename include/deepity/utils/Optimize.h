@@ -1,6 +1,7 @@
 #pragma once
 #include <algorithm>
 #include <cstddef>
+#include <cstdlib>
 #include <memory>
 #include <omp.h>
 #include <vector>
@@ -101,6 +102,7 @@ inline size_t AutoBatchSize(size_t inSize, size_t outSize)
 }
 
 /// @brief Best thread count for a batch size: 1 for small batches, scaling up to a cap of 16.
+/// DEEPITY_THREADS overrides the count for batches of 32 and up.
 static inline int TargetThreads(int batchSize) noexcept
 {
   const int THRESHOLD = 32;
@@ -110,7 +112,22 @@ static inline int TargetThreads(int batchSize) noexcept
       (batchSize < 1024) ? 6 : 8 + (batchSize / 1024) * 4; // 6 @ <1024, ~12 @ 2048, ~16 @ 4096
   const int MAX_USEFUL_THREADS = std::min(scaled, 16);
 
+  static const char* sweep = std::getenv("DEEPITY_THREADS");
+  if (sweep && batchSize >= THRESHOLD)
+    return std::min(maxProcs, std::atoi(sweep));
   return (batchSize < THRESHOLD) ? 1 : std::min(maxProcs, MAX_USEFUL_THREADS);
+}
+
+/// @brief OpenMP threads for the loops that run beside the BLAS calls. At a small batch the BLAS call
+/// stays on one thread, but the optimizer still streams every weight and is limited by memory
+/// bandwidth, which a few threads saturate. DEEPITY_OMP_SMALL overrides the count.
+static inline int TargetOmpThreads(int batchSize) noexcept
+{
+  const int THRESHOLD = 32;
+  if (batchSize >= THRESHOLD)
+    return TargetThreads(batchSize);
+  static const char* env = std::getenv("DEEPITY_OMP_SMALL");
+  return std::max(1, std::min(omp_get_num_procs(), env ? std::atoi(env) : 3));
 }
 
 /// @brief Sets OpenMP's and the BLAS library's thread count for the given batch size. Compares
@@ -122,8 +139,9 @@ static inline void DynamicThread(int batchSize) noexcept
 {
   const int targetThreads = TargetThreads(batchSize);
 
-  if (omp_get_max_threads() != targetThreads)
-    omp_set_num_threads(targetThreads);
+  const int ompThreads = TargetOmpThreads(batchSize);
+  if (omp_get_max_threads() != ompThreads)
+    omp_set_num_threads(ompThreads);
 #ifdef DEEPITY_USE_MKL
   if (mkl_get_max_threads() != targetThreads)
     mkl_set_num_threads(targetThreads);

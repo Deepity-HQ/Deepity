@@ -126,6 +126,14 @@ public:
   void ActivationDerivativeInto(ActivationType type, T* dst, const T* src, size_t n) noexcept override;
   void ActivationDerivativeIntoAccum(ActivationType type, AccumT* dst, const T* src,
                                      size_t n) noexcept override;
+  bool SupportsAdamStepOuterProduct() const noexcept override;
+  void AdamStepOuterProduct(T* param, const T* x, const T* y, size_t rows, size_t cols,
+                            AccumT scale, AccumT* m, AccumT* v, const int* t, const AccumT* lr,
+                            AccumT weightDecay) noexcept override;
+  bool SupportsActivationDerivativeFromActivated(ActivationType dType) const noexcept override;
+  void TryMultiplyActivationDerivativeFromActivated(ActivationType dType, AccumT* dst, const T* a,
+                                                    const T* activated,
+                                                    size_t n) noexcept override;
 
   void FusedStateUpdateMomentum(T*, T*, const T*, ActivationType, const T*, size_t, AccumT,
                                 AccumT) noexcept override
