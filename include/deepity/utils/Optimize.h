@@ -101,11 +101,11 @@ inline size_t AutoBatchSize(size_t inSize, size_t outSize)
   return pow2;
 }
 
-/// @brief Best thread count for a batch size: 1 for small batches, scaling up to a cap of 16.
-/// DEEPITY_THREADS overrides the count for batches of 32 and up.
+/// @brief Best thread count for a batch size: 1 for a single sample, scaling up to a cap of 16.
+/// DEEPITY_THREADS overrides the count for batches of 2 and up.
 static inline int TargetThreads(int batchSize) noexcept
 {
-  const int THRESHOLD = 32;
+  const int THRESHOLD = 2;
   int maxProcs = omp_get_num_procs();
 
   int scaled =
@@ -118,13 +118,12 @@ static inline int TargetThreads(int batchSize) noexcept
   return (batchSize < THRESHOLD) ? 1 : std::min(maxProcs, MAX_USEFUL_THREADS);
 }
 
-/// @brief OpenMP threads for the loops that run beside the BLAS calls. At a small batch the BLAS call
-/// stays on one thread, but the optimizer still streams every weight and is limited by memory
-/// bandwidth, which a few threads saturate. DEEPITY_OMP_SMALL overrides the count.
+/// @brief OpenMP threads for the loops that run beside the BLAS calls. A single sample keeps BLAS on
+/// one thread, but the optimizer still streams every weight and is limited by memory bandwidth,
+/// which a few threads saturate. DEEPITY_OMP_SMALL overrides that count.
 static inline int TargetOmpThreads(int batchSize) noexcept
 {
-  const int THRESHOLD = 32;
-  if (batchSize >= THRESHOLD)
+  if (batchSize >= 2)
     return TargetThreads(batchSize);
   static const char* env = std::getenv("DEEPITY_OMP_SMALL");
   return std::max(1, std::min(omp_get_num_procs(), env ? std::atoi(env) : 3));

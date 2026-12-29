@@ -98,6 +98,16 @@ public:
     for (size_t l = 0; l < numLayers; ++l)
       AddBiasBroadcast(buf + l * batchSize * width, bias + l * width, batchSize, width);
   }
+  bool SupportsBiasActivation(ActivationType) const noexcept override
+  {
+    return true;
+  }
+  void AddBiasActivation(ActivationType type, T* buf, const T* bias, size_t batchSize,
+                         size_t width) noexcept override
+  {
+    AddBiasBroadcast(buf, bias, batchSize, width);
+    this->Activation(type, buf, batchSize * width);
+  }
 
   bool TryFusedMatMulBias(bool, bool, int, int, int, const T*, int, const T*, int, const T*, T*,
                           int) noexcept override

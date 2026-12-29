@@ -10,6 +10,7 @@ enum class OpKind
   Copy,
   MatMul,
   AddBias,
+  BiasAct,
   Act,
   ActDeriv,
   ActDerivMul,

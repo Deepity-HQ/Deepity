@@ -265,6 +265,17 @@ public:
   /// @copydoc Deep::IComputeBackend::FusedActivationDerivativeMultiplyFromPreact
   void FusedActivationDerivativeMultiplyFromPreact(float* dst, const float* a, const float* preact,
                                                     ActivationType dType, size_t n) noexcept override;
+  /// @copydoc Deep::IComputeBackendT::SupportsActivationDerivativeFromActivated
+  bool SupportsActivationDerivativeFromActivated(ActivationType dType) const noexcept override;
+  /// @copydoc Deep::IComputeBackendT::TryMultiplyActivationDerivativeFromActivated
+  void TryMultiplyActivationDerivativeFromActivated(ActivationType dType, float* dst,
+                                                    const float* a, const float* activated,
+                                                    size_t n) noexcept override;
+  /// @copydoc Deep::IComputeBackendT::SupportsBiasActivation
+  bool SupportsBiasActivation(ActivationType type) const noexcept override;
+  /// @copydoc Deep::IComputeBackendT::AddBiasActivation
+  void AddBiasActivation(ActivationType type, float* buf, const float* bias, size_t batchSize,
+                         size_t width) noexcept override;
   /// @copydoc Deep::IComputeBackend::Fill
   void Fill(float* buf, size_t n, float value) noexcept override;
   /// @copydoc Deep::IComputeBackend::CenterRows

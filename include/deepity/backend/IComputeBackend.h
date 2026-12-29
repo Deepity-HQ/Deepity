@@ -332,6 +332,20 @@ public:
     (void)dType, (void)dst, (void)a, (void)activated, (void)n;
   }
 
+  /// @brief Whether AddBiasActivation() runs as one fused launch for @p type.
+  virtual bool SupportsBiasActivation(ActivationType type) const noexcept
+  {
+    (void)type;
+    return false;
+  }
+  /// @brief buf[r * width + c] = f(buf[r * width + c] + bias[c]) for every row r. Only valid where
+  /// SupportsBiasActivation() returned true.
+  virtual void AddBiasActivation(ActivationType type, T* buf, const T* bias, size_t batchSize,
+                                 size_t width) noexcept
+  {
+    (void)type, (void)buf, (void)bias, (void)batchSize, (void)width;
+  }
+
   // Fused PC-specific ops
 
   /// @brief One settling step's state update with momentum:

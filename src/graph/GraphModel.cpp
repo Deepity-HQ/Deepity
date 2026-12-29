@@ -39,8 +39,9 @@ double OpElements(const Op& o)
   case OpKind::ActDeriv:
     return 2.0 * o.n;
   case OpKind::AddBias:
+  case OpKind::BiasAct:
   case OpKind::Axpy:
-    return 2.0 * o.n * (o.kind == OpKind::AddBias ? o.M : 1);
+    return 2.0 * o.n * (o.kind == OpKind::Axpy ? 1 : o.M);
   case OpKind::Mul:
   case OpKind::Error:
   case OpKind::ActDerivMul:
@@ -85,6 +86,9 @@ void Run(Backend& be, const std::vector<Op>& ops, bool first)
     }
     case OpKind::AddBias:
       be.AddBiasBroadcast(op.dst, op.a, (size_t)op.M, op.n);
+      break;
+    case OpKind::BiasAct:
+      be.AddBiasActivation(op.act, op.dst, op.a, (size_t)op.M, op.n);
       break;
     case OpKind::Act:
       be.Activation(op.act, op.dst, op.n);
@@ -207,6 +211,7 @@ struct GraphModel::Impl
   void Forward(std::vector<Op>& v, int s, bool skipFirst);
   /// Removes the pre-activation copies that nothing reads.
   void DropUnreadPre();
+  void FuseBiasActivation();
   bool Cached(int s) const;
   float* Temp(size_t elems);
   float* Persistent(size_t elems);
@@ -479,6 +484,22 @@ void GraphModel::Impl::DropUnreadPre()
                                     [&](const Op& o) { return o.kind == OpKind::Copy && o.dst == pre[s]; }),
                      program->end());
   }
+}
+
+void GraphModel::Impl::FuseBiasActivation()
+{
+  for (auto* program : Programs())
+    for (size_t i = 0; i + 1 < program->size(); ++i)
+    {
+      Op& bias = (*program)[i];
+      const Op& act = (*program)[i + 1];
+      if (bias.kind != OpKind::AddBias || act.kind != OpKind::Act || act.dst != bias.dst ||
+          act.n != (size_t)bias.M * bias.n || act.skipFirst != bias.skipFirst ||
+          !backend->SupportsBiasActivation(act.act))
+        continue;
+      bias.kind = OpKind::BiasAct, bias.act = act.act;
+      program->erase(program->begin() + i + 1);
+    }
 }
 
 void GraphModel::Impl::Plan()
@@ -1012,6 +1033,7 @@ GraphModel::GraphModel(const GraphSpec& spec, size_t batchSize, DeviceType devic
   m.Layout();
   m.Compile();
   m.DropUnreadPre();
+  m.FuseBiasActivation();
   m.Plan();
   m.Summarize();
 

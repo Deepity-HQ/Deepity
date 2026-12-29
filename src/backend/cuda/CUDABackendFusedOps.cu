@@ -274,6 +274,85 @@ void CUDABackend::FusedActivationDerivativeMultiplyFromPreact(float* dst, const 
   CHECK_CUDA_LAUNCH();
 }
 
+bool CUDABackend::SupportsActivationDerivativeFromActivated(ActivationType dType) const noexcept
+{
+  return dType == ActivationType::dTANH || dType == ActivationType::dSIGMOID ||
+         dType == ActivationType::dLINEAR || dType == ActivationType::dRELU;
+}
+
+__global__ void MultiplyDerivativeFromActivatedKernel(float* dst, const float* a,
+                                                      const float* activated, ActivationType dType,
+                                                      size_t n)
+{
+  size_t i = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
+  if (i < n)
+    dst[i] = a[i] * ActivationDerivativeFromActivatedDevice(dType, activated[i]);
+}
+
+void CUDABackend::TryMultiplyActivationDerivativeFromActivated(ActivationType dType, float* dst,
+                                                               const float* a,
+                                                               const float* activated,
+                                                               size_t n) noexcept
+{
+  if (!dst || !a || !activated || n == 0)
+    return;
+  constexpr int BLOCK_SIZE = 256;
+  const int blocks = static_cast<int>((n + BLOCK_SIZE - 1) / BLOCK_SIZE);
+  MultiplyDerivativeFromActivatedKernel<<<blocks, BLOCK_SIZE, 0, stream>>>(dst, a, activated, dType, n);
+  CHECK_CUDA_LAUNCH();
+}
+
+bool CUDABackend::SupportsBiasActivation(ActivationType type) const noexcept
+{
+  return type == ActivationType::TANH || type == ActivationType::SIGMOID ||
+         type == ActivationType::RELU || type == ActivationType::LINEAR;
+}
+
+// Same formulas as tanhKernelInto, sigmoidKernelInto and ReluKernelInto, so the fused and unfused
+// paths agree bit for bit.
+__global__ void AddBiasActivationKernel(float* buf, const float* bias, ActivationType type,
+                                        size_t total, size_t width)
+{
+  size_t i = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
+  if (i >= total)
+    return;
+  float x = buf[i] + bias[i % width];
+  float y = x;
+  if (type == ActivationType::TANH)
+  {
+#if __CUDA_ARCH__ >= 800
+    asm("tanh.approx.f32 %0, %1;" : "=f"(y) : "f"(x));
+#else
+    y = tanhf(x);
+#endif
+  }
+  else if (type == ActivationType::SIGMOID)
+  {
+    float t;
+#if __CUDA_ARCH__ >= 800
+    asm("tanh.approx.f32 %0, %1;" : "=f"(t) : "f"(0.5f * x));
+#else
+    t = tanhf(0.5f * x);
+#endif
+    y = fmaf(0.5f, t, 0.5f);
+  }
+  else if (type == ActivationType::RELU)
+    y = fmaxf(0.0f, x);
+  buf[i] = y;
+}
+
+void CUDABackend::AddBiasActivation(ActivationType type, float* buf, const float* bias,
+                                    size_t batchSize, size_t width) noexcept
+{
+  const size_t total = batchSize * width;
+  if (!buf || !bias || total == 0)
+    return;
+  constexpr int BLOCK_SIZE = 256;
+  const int blocks = static_cast<int>((total + BLOCK_SIZE - 1) / BLOCK_SIZE);
+  AddBiasActivationKernel<<<blocks, BLOCK_SIZE, 0, stream>>>(buf, bias, type, total, width);
+  CHECK_CUDA_LAUNCH();
+}
+
 // One thread per element; each thread's energy contribution is folded into
 // a single device accumulator via atomicAdd. Simple and obviously correct
 // rather than a tree reduction, "port first, optimize" (see
