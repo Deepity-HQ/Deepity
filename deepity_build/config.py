@@ -1,6 +1,6 @@
 """
 Build configuration: everything that determines *what* CMake is asked to
-build. No process handling and no reporting logic lives here — this module
+build. No process handling and no reporting logic lives here. This module
 should be safe to import and unit-test on its own.
 """
 
@@ -13,7 +13,7 @@ from pathlib import Path
 # ══════════════════════════════════════════════════════════════════════════
 # Architecture profiles
 #
-# "native" is fast but only safe on the exact machine that built it — the
+# "native" is fast but only safe on the exact machine that built it: the
 # binary can hit an illegal-instruction crash on any other CPU. "fast" and
 # "distributed" are portable baselines you can hand to other people; the
 # difference is how old a CPU they still cover.
@@ -34,7 +34,7 @@ ARCH_PROFILES: dict[str, ArchProfile] = {
         description=(
             "Tuned for THIS machine's CPU. Fastest option, but the resulting "
             "binary can crash with an illegal instruction on any other machine. "
-            "Local development only — never distribute a native build."
+            "Local development only. Never distribute a native build."
         ),
     ),
     "fast": ArchProfile(

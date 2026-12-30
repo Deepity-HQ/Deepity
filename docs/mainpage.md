@@ -71,15 +71,15 @@ for the Python-facing class docs.
 Top-level network abstractions, each managing a layer stack and the
 predictive-coding relaxation loop:
 
-- @ref Deep::SimplePCNetwork — no precision weighting
-- @ref Deep::DiscriminativePCNetwork — the original, precision-weighted PCN
-- @ref Deep::ConvPCNetwork / @ref Deep::SimpleConvPCNetwork — convolutional,
+- @ref Deep::SimplePCNetwork: no precision weighting
+- @ref Deep::DiscriminativePCNetwork: the original, precision-weighted PCN
+- @ref Deep::ConvPCNetwork / @ref Deep::SimpleConvPCNetwork: convolutional,
   im2col-based
-- @ref Deep::GaussSeidelPCNetwork — sequential (Gauss-Seidel) layer sweeps
+- @ref Deep::GaussSeidelPCNetwork: sequential (Gauss-Seidel) layer sweeps
   instead of simultaneous updates
-- @ref Deep::DirectKPPCNetwork — Direct Kolen-Pollack feedback alignment
+- @ref Deep::DirectKPPCNetwork: Direct Kolen-Pollack feedback alignment
   (DFA) in place of symmetric weight transport
-- @ref Deep::FullPCNetwork — DirectKPPCNetwork's DFA structure plus
+- @ref Deep::FullPCNetwork: DirectKPPCNetwork's DFA structure plus
   opt-in muPC scaling and residual connections, every extra OFF by
   default so it reproduces DirectKPPCNetwork exactly
 
@@ -97,14 +97,14 @@ All layers derive from a common @ref Deep::Layer "Layer" base:
 
 @subsection architecture_support Supporting Components
 
-- @ref Deep::MemoryArena / @ref Deep::DeviceMemoryArena — contiguous buffer
+- @ref Deep::MemoryArena / @ref Deep::DeviceMemoryArena: contiguous buffer
   allocation for layer state
-- @ref Deep::AdamUpdate / @ref Deep::AdamWUpdate — weight-update optimizer
-- @ref Deep::StreamAlignedBatcher — batch alignment for SIMD kernels
-- @ref Deep::Im2Col — convolution lowering
-- @ref Deep::ModelIO — model save/load
-- @ref Deep::ProfileAccumulator / @ref Timer — internal profiling utilities
-- Activation functions (Elliot Sigmoid approximation, vectorized ReLU) —
+- @ref Deep::AdamUpdate / @ref Deep::AdamWUpdate: weight-update optimizer
+- @ref Deep::StreamAlignedBatcher: batch alignment for SIMD kernels
+- @ref Deep::Im2Col: convolution lowering
+- @ref Deep::ModelIO: model save/load
+- @ref Deep::ProfileAccumulator / @ref Timer: internal profiling utilities
+- Activation functions (Elliot Sigmoid approximation, vectorized ReLU):
   see `Activations.h`
 
 @section performance Performance
@@ -132,8 +132,8 @@ the exact commands and FLOP accounting.
 
 @section elsewhere Elsewhere
 
-- [pydeepity API reference](python/index.html) — the Python
+- [pydeepity API reference](python/index.html): the Python
   package's own class docs
-- [GitHub README](https://github.com/Deepity-HQ/Deepity#readme) — install,
+- [GitHub README](https://github.com/Deepity-HQ/Deepity#readme): install,
   build (`build.py`), and benchmark details
 - [CONTRIBUTING.md](https://github.com/Deepity-HQ/Deepity/blob/main/CONTRIBUTING.md)

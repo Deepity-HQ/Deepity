@@ -38,10 +38,10 @@ class RichReporter(Reporter):
         self.build_message = ""
         self.test_lines: deque[str] = deque(maxlen=8)
 
-        self._configure_time_display = "—"
-        self._build_time_display = "—"
-        self._test_time_display = "—"
-        self._total_time_display = "—"
+        self._configure_time_display = "-"
+        self._build_time_display = "-"
+        self._test_time_display = "-"
+        self._total_time_display = "-"
 
         self.console = Console()
         self.progress = Progress(
@@ -102,7 +102,7 @@ class RichReporter(Reporter):
             "[dim]Arch profile[/dim]",
             f"[bold {arch_style}]{profile.name}[/bold {arch_style}]"
             + (
-                "  [dim](not portable — local dev only)[/dim]"
+                "  [dim](not portable, local dev only)[/dim]"
                 if profile.name == "native"
                 else ""
             ),

@@ -33,12 +33,12 @@ class PlainReporter(Reporter):
     def __enter__(self) -> "PlainReporter":
         profile = self.config.profile
         print(
-            f"Deepity Engine — build={self.config.build_type} "
+            f"Deepity Engine: build={self.config.build_type} "
             f"generator={self.generator} jobs={self.config.jobs} "
             f"arch={profile.name} cuda={'on' if self.config.cuda else 'off'}"
         )
         if profile.name == "native":
-            print("  ⚠ arch=native is not portable — do not distribute this binary.")
+            print("  ⚠ arch=native is not portable, do not distribute this binary.")
         return self
 
     def __exit__(self, exc_type, exc, tb) -> None:

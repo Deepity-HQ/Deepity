@@ -11,7 +11,7 @@ BUILD_PROGRESS_RE = re.compile(r"\[(\d+)/(\d+)\]\s+(.*)")
 
 def format_duration(seconds: float | None) -> str:
     if seconds is None:
-        return "—"
+        return "-"
 
     if seconds < 60:
         return f"{seconds:.1f}s"

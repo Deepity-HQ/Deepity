@@ -212,12 +212,12 @@ When cutting a release:
 Deepity follows [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.PATCH`)
 once tagged releases begin:
 
-- **MAJOR** — incompatible C++ or Python API changes (e.g. changing
+- **MAJOR**: incompatible C++ or Python API changes (e.g. changing
   `AddLayer`'s signature, renaming/removing a public header or `deepity`
   function).
-- **MINOR** — backwards-compatible functionality (new layer types, new
+- **MINOR**: backwards-compatible functionality (new layer types, new
   optimizers, new Python bindings, new build targets).
-- **PATCH** — backwards-compatible bug fixes, performance improvements that
+- **PATCH**: backwards-compatible bug fixes, performance improvements that
   don't change behavior, and documentation-only changes.
 
 Until the first `1.0.0` release, the project may make breaking changes in

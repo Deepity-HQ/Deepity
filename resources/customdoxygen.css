@@ -377,7 +377,7 @@ ul.page-outline li .item a:hover {
 }
 
 /* Section headers, e.g. "Public Member Functions" / "Member Function
-   Documentation" — these li's have an id starting nav-header- */
+   Documentation". These li's have an id starting nav-header- */
 ul.page-outline li[id^="nav-header-"] > .item {
   font-weight: 600;
   color: var(--dx-text);
