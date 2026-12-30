@@ -14,6 +14,7 @@ device = sys.argv[4] if len(sys.argv) > 4 else "cuda"
 sizes, acts = [784, 512, 512, 10], ["tanh", "tanh", "linear"]
 spec = cases.fullpcn_spec(sizes, acts, opt="adamw", loss="ce", feedback="off", lr=1e-3)
 model = dy.GraphModel(spec, batch, device)
+print("ops per phase:", {k: v["ops"] for k, v in model.report()["phases"].items()})
 rng = np.random.default_rng(0)
 x = rng.normal(size=(batch, 784)).astype(np.float32)
 y = np.eye(10, dtype=np.float32)[rng.integers(0, 10, batch)]
