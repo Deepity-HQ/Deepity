@@ -34,24 +34,37 @@ Role RoleFrom(const std::string& s)
 
 json OptJson(const OptSpec& o)
 {
-  return {{"kind", o.kind}, {"lr", o.lr}, {"decay", o.decay}};
+  return {{"kind", o.kind}, {"lr", o.lr}, {"decay", o.decay}, {"args", o.args}};
 }
 
 OptSpec OptFrom(const json& j)
 {
-  return {j.at("kind"), j.at("lr"), j.at("decay")};
+  OptSpec o{j.at("kind"), j.at("lr"), j.at("decay"), {}};
+  if (j.contains("args"))
+    o.args = j.at("args").get<std::map<std::string, std::string>>();
+  return o;
 }
 
 json GraphJson(const GraphSpec& s)
 {
   json states = json::array(), edges = json::array();
   for (const StateSpec& st : s.states)
-    states.push_back({{"name", st.name}, {"width", st.width}, {"role", RoleName(st.role)},
-                      {"act", (int)st.act}, {"ce", st.crossEntropy}});
+  {
+    json state = {{"name", st.name}, {"width", st.width}, {"role", RoleName(st.role)},
+                  {"act", (int)st.act}, {"ce", st.crossEntropy}};
+    if (!st.precision.kind.empty())
+      state["precision"] = {{"kind", st.precision.kind}, {"rate", st.precision.rate}, {"order", st.precision.order}};
+    if (st.pool.kH > 0)
+      state["pool"] = {{"k_h", st.pool.kH}, {"k_w", st.pool.kW}, {"stride_h", st.pool.strideH}, {"stride_w", st.pool.strideW}};
+    states.push_back(state);
+  }
   for (const EdgeSpec& e : s.edges)
-    edges.push_back({{"src", e.src}, {"dst", e.dst}, {"W", e.W}, {"b", e.b}, {"residual", e.residual}, {"temporal", e.temporal}});
+    edges.push_back({{"src", e.src}, {"dst", e.dst}, {"W", e.W}, {"b", e.b}, {"residual", e.residual}, {"temporal", e.temporal},
+                     {"conv", {{"in_c", e.conv.inC}, {"in_h", e.conv.inH}, {"in_w", e.conv.inW}, {"out_c", e.conv.outC},
+                               {"k_h", e.conv.kH}, {"k_w", e.conv.kW}, {"stride_h", e.conv.strideH},
+                               {"stride_w", e.conv.strideW}, {"pad_h", e.conv.padH}, {"pad_w", e.conv.padW}}}});
   return {{"states", states}, {"edges", edges}, {"settle", s.settle},
-          {"compat", {{"feedback_before_settle", s.compat.feedbackBeforeSettle}}}, {"scalars", s.scalars}};
+          {"compat", {{"feedback_before_settle", s.compat.feedbackBeforeSettle}, {"stale_update", s.compat.staleUpdate}, {"zero_start", s.compat.zeroStart}}}, {"scalars", s.scalars}};
 }
 
 json RulesJson(const GraphSpec& s)
@@ -115,12 +128,28 @@ GraphSpec SpecFromJson(const std::string& text)
   {
     const json j = json::parse(text);
     for (const json& st : j.at("states"))
+    {
       s.states.push_back({st.at("name"), st.at("width"), RoleFrom(st.at("role")),
                           (ActivationType)st.at("act").get<int>(), st.at("ce")});
+      if (st.contains("precision"))
+        s.states.back().precision = {st["precision"].at("kind"), st["precision"].at("rate"),
+                                     st["precision"].at("order")};
+      if (st.contains("pool"))
+        s.states.back().pool = {st["pool"].at("k_h"), st["pool"].at("k_w"), st["pool"].at("stride_h"), st["pool"].at("stride_w")};
+    }
     for (const json& e : j.at("edges"))
+    {
       s.edges.push_back({e.at("src"), e.at("dst"), e.at("W"), e.at("b"), e.at("residual"), e.at("temporal")});
+      if (!e.contains("conv"))
+        continue;
+      const json& c = e["conv"];
+      s.edges.back().conv = {c.at("in_c"), c.at("in_h"), c.at("in_w"), c.at("out_c"), c.at("k_h"),
+                             c.at("k_w"), c.at("stride_h"), c.at("stride_w"), c.at("pad_h"), c.at("pad_w")};
+    }
     s.settle = j.at("settle");
     s.compat.feedbackBeforeSettle = j.at("compat").at("feedback_before_settle");
+    s.compat.staleUpdate = j.at("compat").value("stale_update", false);
+    s.compat.zeroStart = j.at("compat").value("zero_start", false);
     s.scalars = j.at("scalars").get<std::map<std::string, float>>();
     s.params = j.at("params").get<std::map<std::string, std::vector<size_t>>>();
     if (!j.contains("rules"))

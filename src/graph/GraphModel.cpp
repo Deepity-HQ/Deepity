@@ -48,6 +48,10 @@ double OpElements(const Op& o)
     return 3.0 * o.n;
   case OpKind::ErrorCE:
     return 3.0 * o.M * o.N;
+  case OpKind::MulBroadcast:
+    return 3.0 * o.n;
+  case OpKind::PrecisionUpdate:
+    return 2.0 * o.M * o.N;
   case OpKind::SumRows:
     return (double)o.M * o.N + o.N;
   case OpKind::Adam:
@@ -57,8 +61,73 @@ double OpElements(const Op& o)
     return 4.0 * (double)o.M * o.N;
   case OpKind::IncCounter:
     return 1.0;
+  case OpKind::ConvForward:
+  case OpKind::ConvBackData:
+  case OpKind::ConvBackFilter:
+  {
+    const double cols = (double)o.conv.ColRows() * o.conv.ColCols() * o.M;
+    return 3.0 * cols + 2.0 * o.conv.outC * o.conv.ColCols() * o.M;
+  }
+  case OpKind::MaxPool:
+  case OpKind::MaxUnpool:
+    return 2.0 * o.M * o.pool.C * o.pool.H * o.pool.W;
+  case OpKind::AddBiasChannel:
+    return 2.0 * o.M * o.N * o.n;
+  case OpKind::ChannelSum:
+    return (double)o.M * o.N * o.n;
   }
   return 0.0;
+}
+
+// A convolution as im2col, one batched product and a repack, the path every backend has. A backend
+// with a fused kernel takes it first. `c` holds the scratch: columns, repacked columns, repacked output.
+void ConvForward(Backend& be, const Op& op)
+{
+  const ConvGeom& g = op.conv;
+  const int B = op.M, colRows = (int)g.ColRows(), span = B * (int)g.ColCols();
+  if (be.TryFusedConvForward(op.a, op.b, op.dst, 1.0f, B, g.inC, g.inH, g.inW, g.outC, g.kH, g.kW,
+                             g.strideH, g.strideW, g.padH, g.padW))
+    return;
+  float* cols = op.c;
+  float* repacked = cols + (size_t)B * g.ColRows() * g.ColCols();
+  float* product = repacked + (size_t)B * g.ColRows() * g.ColCols();
+  be.Im2Col(op.a, B, g.inC, g.inH, g.inW, g.kH, g.kW, g.strideH, g.strideW, g.padH, g.padW, cols);
+  be.RepackForBatchedGemm(repacked, cols, B, g.ColRows(), g.ColCols());
+  be.MatMul(false, false, g.outC, span, colRows, 1.0f, op.b, colRows, repacked, span, 0.0f, product, span);
+  be.RepackForBatchedGemm(op.dst, product, g.outC, B, g.ColCols());
+}
+
+void ConvBackData(Backend& be, const Op& op)
+{
+  const ConvGeom& g = op.conv;
+  const int B = op.M, colRows = (int)g.ColRows(), span = B * (int)g.ColCols();
+  if (be.TryFusedConvBackwardData(op.a, op.b, op.dst, 1.0f, B, g.inC, g.inH, g.inW, g.outC, g.kH, g.kW,
+                                  g.strideH, g.strideW, g.padH, g.padW))
+    return;
+  float* cols = op.c;
+  float* repacked = cols + (size_t)B * g.ColRows() * g.ColCols();
+  float* error = repacked + (size_t)B * g.ColRows() * g.ColCols();
+  be.RepackForBatchedGemm(error, op.a, B, g.outC, g.ColCols());
+  be.MatMul(true, false, colRows, span, g.outC, 1.0f, op.b, colRows, error, span, 0.0f, repacked, span);
+  be.RepackForBatchedGemm(cols, repacked, g.ColRows(), B, g.ColCols());
+  be.Zero(op.dst, (size_t)B * g.inC * g.inH * g.inW);
+  be.Col2Im(cols, B, g.inC, g.inH, g.inW, g.kH, g.kW, g.strideH, g.strideW, g.padH, g.padW, op.dst);
+}
+
+void ConvBackFilter(Backend& be, const Op& op)
+{
+  const ConvGeom& g = op.conv;
+  const int B = op.M, colRows = (int)g.ColRows(), span = B * (int)g.ColCols();
+  if (be.TryFusedConvBackwardFilter(op.a, op.b, op.dst, op.Coef(), 0.0f, B, g.inC, g.inH, g.inW, g.outC,
+                                    g.kH, g.kW, g.strideH, g.strideW, g.padH, g.padW))
+    return;
+  float* cols = op.c;
+  float* repacked = cols + (size_t)B * g.ColRows() * g.ColCols();
+  float* error = repacked + (size_t)B * g.ColRows() * g.ColCols();
+  be.Im2Col(op.a, B, g.inC, g.inH, g.inW, g.kH, g.kW, g.strideH, g.strideW, g.padH, g.padW, cols);
+  be.RepackForBatchedGemm(repacked, cols, B, g.ColRows(), g.ColCols());
+  be.RepackForBatchedGemm(error, op.b, B, g.outC, g.ColCols());
+  be.MatMul(false, true, g.outC, colRows, span, op.Coef(), error, span, repacked, span, 0.0f, op.dst, colRows);
 }
 
 void Run(Backend& be, const std::vector<Op>& ops, bool first)
@@ -117,9 +186,51 @@ void Run(Backend& be, const std::vector<Op>& ops, bool first)
     case OpKind::SumRows:
       be.SumRowsAccum(op.dst, op.a, (size_t)op.M, (size_t)op.N);
       break;
+    case OpKind::MulBroadcast:
+      be.Zero(op.dst, op.n);
+      be.AxpyBroadcastInto(op.dst, op.a, op.b, (size_t)op.M, (size_t)op.N, 1.0f);
+      break;
+    case OpKind::PrecisionUpdate:
+      be.UpdatePrecisionFromError(op.dst, op.b, op.a, (size_t)op.M, (size_t)op.N, op.Coef());
+      break;
     case OpKind::IncCounter:
       be.IncrementCounter(op.counter);
       break;
+    case OpKind::ConvForward:
+      ConvForward(be, op);
+      break;
+    case OpKind::ConvBackData:
+      ConvBackData(be, op);
+      break;
+    case OpKind::ConvBackFilter:
+      ConvBackFilter(be, op);
+      break;
+    case OpKind::MaxPool:
+    {
+      const PoolGeom& p = op.pool;
+      be.MaxPool2DForward(op.a, op.M, p.C, p.H, p.W, p.kH, p.kW, p.strideH, p.strideW, op.dst, op.index);
+      break;
+    }
+    case OpKind::MaxUnpool:
+    {
+      const PoolGeom& p = op.pool;
+      be.Zero(op.dst, (size_t)op.M * p.C * p.H * p.W);
+      be.MaxPool2DBackward(op.a, op.index, op.M, p.C, p.H, p.W, p.outH, p.outW, op.dst);
+      break;
+    }
+    case OpKind::AddBiasChannel:
+      be.AddBiasPerChannelNCHW(op.dst, op.a, (size_t)op.M, (size_t)op.N, op.n);
+      break;
+    case OpKind::ChannelSum:
+    {
+      const int rows = op.M * op.N;
+      be.Fill(op.c, op.n, 1.0f);
+      be.MatMul(false, false, rows, 1, (int)op.n, 1.0f, op.a, (int)op.n, op.c, 1, 0.0f, op.c + op.n, 1);
+      be.SumRowsAccum(op.dst, op.c + op.n, (size_t)op.M, (size_t)op.N);
+      if (op.Coef() != 1.0f)
+        be.Scale(op.dst, (size_t)op.N, op.Coef());
+      break;
+    }
     case OpKind::Adam:
       be.AdamStep(op.dst, op.a, op.b, op.c, op.n, op.counter, op.scalarDev);
       break;
@@ -165,6 +276,10 @@ struct GraphModel::Impl
   std::map<std::string, float*> param;
   std::map<std::string, size_t> paramSize;
   std::vector<float*> z, e, mu, pre;
+  /// The activation before pooling, and which input won each pooled position, for a pooled state.
+  std::vector<float*> full;
+  std::vector<float*> poolIndex;
+  std::vector<PoolGeom> poolOf;
   size_t persistentElems = 0;
   struct TempBuf
   {
@@ -175,6 +290,7 @@ struct GraphModel::Impl
   size_t tempPlannedElems = 0;
   std::map<std::string, int*> counterOf;
   std::map<std::string, std::pair<float*, size_t>> slots;
+  std::map<std::string, float> slotInit;
   std::map<std::string, float*> shared;
   std::vector<Op> reset, project, terminalError, settle, feedback, update, seat;
   struct Job
@@ -224,6 +340,20 @@ struct GraphModel::Impl
   {
     return batch * Width(state);
   }
+  bool Pooled(int state) const
+  {
+    return poolOf[state].C > 0;
+  }
+  size_t FullElems(int state) const
+  {
+    const PoolGeom& p = poolOf[state];
+    return Pooled(state) ? batch * p.C * p.H * p.W : Elems(state);
+  }
+  /// Where the sum of the in-edges accumulates, and the activation runs.
+  float* Acc(int state) const
+  {
+    return Pooled(state) ? full[state] : mu[state];
+  }
 };
 
 const float* GraphModel::Impl::Scalar(const std::string& name) const
@@ -269,11 +399,12 @@ void GraphModel::Impl::Validate()
   for (int s = 1; s < n; ++s)
     if (spec.states[s].role != Role::Hidden)
       throw std::invalid_argument("GraphModel: only the first state is an input and only the last a terminal");
+  poolOf.assign(spec.states.size(), PoolGeom{});
   for (size_t k = pc; k < spec.edges.size(); ++k)
   {
     const EdgeSpec& ed = spec.edges[k];
     auto w = spec.params.find(ed.W);
-    if (ed.dst < 1 || ed.dst >= n || ed.src < 0 || ed.src >= n || !ed.b.empty() || ed.residual ||
+    if (ed.dst < 1 || ed.dst >= n || ed.src < 0 || ed.src >= n || !ed.b.empty() || ed.residual || ed.conv.inC > 0 ||
         w == spec.params.end() || Product(w->second) != Width(ed.src) * Width(ed.dst))
       throw std::invalid_argument("GraphModel: a temporal edge must run into a hidden state, take no "
                                   "bias, and have a [dst, src] weight");
@@ -294,10 +425,64 @@ void GraphModel::Impl::Validate()
     auto b = spec.params.find(ed.b);
     if (w == spec.params.end() || b == spec.params.end())
       throw std::invalid_argument("GraphModel: " + name + " names a missing param");
-    if (Product(w->second) != Width(ed.src) * Width(ed.dst) || Product(b->second) != Width(ed.dst))
+    if (ed.conv.inC > 0)
+    {
+      const ConvSpec& c = ed.conv;
+      const ConvGeom g = GeometryOf(c);
+      if (c.outC < 1 || c.inH < 1 || c.inW < 1 || c.kH < 1 || c.kW < 1 || c.strideH < 1 || c.strideW < 1 ||
+          c.padH < 0 || c.padW < 0 || g.outH < 1 || g.outW < 1)
+        throw std::invalid_argument("GraphModel: " + name + " has a convolution geometry that produces no output");
+      size_t dstWidth = (size_t)c.outC * g.outH * g.outW;
+      if (const PoolSpec& p = spec.states[ed.dst].pool; p.kH > 0)
+      {
+        if (p.kW < 1 || p.strideH < 1 || p.strideW < 1 || p.kH > g.outH || p.kW > g.outW)
+          throw std::invalid_argument("GraphModel: state " + spec.states[ed.dst].name + " has a pooling that produces no output");
+        PoolGeom pg;
+        pg.C = c.outC, pg.H = g.outH, pg.W = g.outW, pg.kH = p.kH, pg.kW = p.kW, pg.strideH = p.strideH, pg.strideW = p.strideW;
+        pg.outH = (g.outH - p.kH) / p.strideH + 1, pg.outW = (g.outW - p.kW) / p.strideW + 1;
+        if (poolOf[ed.dst].C > 0 && (poolOf[ed.dst].C != pg.C || poolOf[ed.dst].H != pg.H || poolOf[ed.dst].W != pg.W))
+          throw std::invalid_argument("GraphModel: the edges into a pooled state must produce the same map");
+        poolOf[ed.dst] = pg;
+        dstWidth = (size_t)pg.C * pg.outH * pg.outW;
+      }
+      if (Width(ed.src) != (size_t)c.inC * c.inH * c.inW || Width(ed.dst) != dstWidth)
+        throw std::invalid_argument("GraphModel: " + name + " has state widths that do not match its convolution");
+      if (Product(w->second) != (size_t)c.outC * g.ColRows() || Product(b->second) != (size_t)c.outC)
+        throw std::invalid_argument("GraphModel: " + name + " has wrongly sized convolution params");
+    }
+    else if (Product(w->second) != Width(ed.src) * Width(ed.dst) || Product(b->second) != Width(ed.dst))
       throw std::invalid_argument("GraphModel: " + name + " has wrongly sized params");
     inEdges[ed.dst].push_back(i);
     outEdges[ed.src].push_back(i);
+  }
+  for (int s = 0; s <= n; ++s)
+  {
+    if (spec.states[s].pool.kH <= 0)
+      continue;
+    const std::string name = "GraphModel: state " + spec.states[s].name + " is pooled, but ";
+    if (s == 0 || poolOf[s].C == 0)
+      throw std::invalid_argument(name + "only a state predicted by convolution edges can be pooled");
+    if (spec.settle == "epc" || temporalInto.count(s))
+      throw std::invalid_argument(name + "pooling does not work with ePC or a temporal edge");
+    for (int i : inEdges[s])
+      if (spec.edges[i].conv.inC == 0 || spec.edges[i].residual)
+        throw std::invalid_argument(name + "every edge into it must be a convolution and none may be residual");
+  }
+  std::set<std::string> convWeights;
+  for (int i = 0; i < pc; ++i)
+    if (spec.edges[i].conv.inC > 0)
+      convWeights.insert(spec.edges[i].W);
+  if (!convWeights.empty())
+  {
+    if (spec.settle == "epc")
+      throw std::invalid_argument("GraphModel: ePC does not support convolution edges");
+    for (const PsiRule& r : spec.psiRules)
+      if (convWeights.count(r.param))
+        throw std::invalid_argument("GraphModel: a convolution weight cannot be a feedback (Psi) param");
+    for (const PeriodicSpec& job : spec.periodic)
+      for (const std::string& p : job.params)
+        if (convWeights.count(p))
+          throw std::invalid_argument("GraphModel: a periodic job cannot act on a convolution weight");
   }
   std::vector<int> waiting(n + 1, 0);
   for (int s = 1; s <= n; ++s)
@@ -322,6 +507,26 @@ void GraphModel::Impl::Validate()
   }
   if ((int)order.size() != n)
     throw std::invalid_argument("GraphModel: the predict edges contain a cycle, or a state is not reached from the input");
+  if (spec.compat.staleUpdate && (spec.settle != "plain" || spec.compat.feedbackBeforeSettle))
+    throw std::invalid_argument("GraphModel: stale_update needs the plain settle mode and no direct feedback before it");
+  for (int s = 0; s <= n; ++s)
+  {
+    const StateSpec& st = spec.states[s];
+    if (st.precision.kind.empty())
+      continue;
+    const std::string name = "GraphModel: state " + st.name + " has a precision, but ";
+    if (s == 0)
+      throw std::invalid_argument(name + "the input has no error to weight");
+    if (st.crossEntropy)
+      throw std::invalid_argument(name + "a cross-entropy error is not weighted");
+    if (spec.settle != "plain")
+      throw std::invalid_argument(name + "precision needs the plain settle mode");
+    if (st.precision.order != "before_weights" && st.precision.order != "after_weights")
+      throw std::invalid_argument(name + "its order must be before_weights or after_weights");
+    if (!scalars.count(st.precision.rate))
+      throw std::invalid_argument(name + "its rate names a missing scalar");
+    (void)Registry::Instance().Precision(st.precision.kind);
+  }
 }
 
 void GraphModel::Impl::Layout()
@@ -333,10 +538,17 @@ void GraphModel::Impl::Layout()
   }
   mu.push_back(nullptr);
   pre.push_back(nullptr);
+  full.assign(spec.states.size(), nullptr);
+  poolIndex.assign(spec.states.size(), nullptr);
   for (int s = 1; s <= n; ++s)
   {
     mu.push_back(Persistent(Elems(s)));
-    pre.push_back(Persistent(Elems(s)));
+    pre.push_back(Persistent(FullElems(s)));
+    if (Pooled(s))
+    {
+      full[s] = Persistent(FullElems(s));
+      poolIndex[s] = Persistent(Elems(s));
+    }
   }
   prev.assign(spec.states.size(), nullptr);
   for (size_t k = pc; k < spec.edges.size(); ++k)
@@ -426,6 +638,7 @@ void GraphModel::Impl::Forward(std::vector<Op>& v, int s, bool skipFirst)
   const int B = (int)batch;
   const int outW = (int)Width(s);
   const size_t first = v.size();
+  float* const acc = Acc(s);
   bool firstTerm = true;
   auto product = [&](float* src, const std::string& W, size_t srcWidth)
   {
@@ -433,11 +646,31 @@ void GraphModel::Impl::Forward(std::vector<Op>& v, int s, bool skipFirst)
     Op& mm = v.back();
     mm.kind = OpKind::MatMul, mm.tB = true, mm.beta = firstTerm ? 0.0f : 1.0f;
     mm.M = B, mm.N = outW, mm.K = (int)srcWidth;
-    mm.a = src, mm.b = param.at(W), mm.dst = mu[s];
+    mm.a = src, mm.b = param.at(W), mm.dst = acc;
+    firstTerm = false;
+  };
+  auto convolve = [&](const EdgeSpec& ed)
+  {
+    const ConvGeom g = GeometryOf(ed.conv);
+    float* out = firstTerm ? acc : Temp(FullElems(s));
+    v.emplace_back();
+    Op& cv = v.back();
+    cv.kind = OpKind::ConvForward, cv.conv = g, cv.M = B;
+    cv.a = z[ed.src], cv.b = param.at(ed.W), cv.dst = out, cv.c = Temp(g.Scratch(batch));
+    if (!firstTerm)
+    {
+      v.emplace_back();
+      Op& add = v.back();
+      add.kind = OpKind::Axpy;
+      add.dst = acc, add.a = out, add.n = FullElems(s);
+    }
     firstTerm = false;
   };
   for (int i : inEdges[s])
-    product(z[spec.edges[i].src], spec.edges[i].W, Width(spec.edges[i].src));
+    if (spec.edges[i].conv.inC > 0)
+      convolve(spec.edges[i]);
+    else
+      product(z[spec.edges[i].src], spec.edges[i].W, Width(spec.edges[i].src));
   if (auto t = temporalInto.find(s); t != temporalInto.end())
     for (int k : t->second)
       product(prev[spec.edges[k].src], spec.edges[k].W, Width(spec.edges[k].src));
@@ -446,16 +679,21 @@ void GraphModel::Impl::Forward(std::vector<Op>& v, int s, bool skipFirst)
     v.emplace_back();
     Op& bias = v.back();
     bias.kind = OpKind::AddBias;
-    bias.dst = mu[s], bias.a = param.at(spec.edges[i].b), bias.M = B, bias.n = outW;
+    bias.dst = acc, bias.a = param.at(spec.edges[i].b), bias.M = B, bias.n = outW;
+    if (spec.edges[i].conv.inC > 0)
+    {
+      const ConvGeom g = GeometryOf(spec.edges[i].conv);
+      bias.kind = OpKind::AddBiasChannel, bias.N = g.outC, bias.n = g.ColCols();
+    }
   }
   v.emplace_back();
   Op& cp = v.back();
   cp.kind = OpKind::Copy;
-  cp.dst = pre[s], cp.a = mu[s], cp.n = Elems(s);
+  cp.dst = pre[s], cp.a = acc, cp.n = FullElems(s);
   v.emplace_back();
   Op& act = v.back();
   act.kind = OpKind::Act;
-  act.dst = mu[s], act.n = Elems(s), act.act = spec.states[s].act;
+  act.dst = acc, act.n = FullElems(s), act.act = spec.states[s].act;
   for (int i : inEdges[s])
     if (spec.edges[i].residual)
     {
@@ -464,6 +702,13 @@ void GraphModel::Impl::Forward(std::vector<Op>& v, int s, bool skipFirst)
       skip.kind = OpKind::Axpy;
       skip.dst = mu[s], skip.a = z[spec.edges[i].src], skip.n = Elems(s);
     }
+  if (Pooled(s))
+  {
+    v.emplace_back();
+    Op& pool = v.back();
+    pool.kind = OpKind::MaxPool, pool.pool = poolOf[s], pool.M = B;
+    pool.a = full[s], pool.dst = mu[s], pool.index = reinterpret_cast<int*>(poolIndex[s]);
+  }
   if (skipFirst)
     for (size_t k = first; k < v.size(); ++k)
       v[k].skipFirst = true;
@@ -600,11 +845,21 @@ void Builder::Guard(Phase phase, size_t from, const float* scalar)
 
 void Builder::TerminalError(Phase phase)
 {
-  const int n = Terminal();
-  const StateSpec& t = m.spec.states[n];
-  Op& er = Emit(phase, t.crossEntropy ? OpKind::ErrorCE : OpKind::Error);
-  er.dst = m.e[n], er.a = m.z[n], er.b = m.mu[n], er.n = m.Elems(n), er.M = (int)m.batch;
-  er.N = (int)t.width;
+  EmitError(phase, Terminal());
+}
+
+void Builder::EmitError(Phase phase, int state)
+{
+  const StateSpec& st = m.spec.states[state];
+  if (!st.precision.kind.empty())
+  {
+    Registry::Instance().Precision(st.precision.kind).error(*this, phase, state);
+    return;
+  }
+  const bool ce = state == Terminal() && st.crossEntropy;
+  Op& er = Emit(phase, ce ? OpKind::ErrorCE : OpKind::Error);
+  er.dst = m.e[state], er.a = m.z[state], er.b = m.mu[state], er.n = m.Elems(state), er.M = (int)m.batch;
+  er.N = (int)st.width;
 }
 
 void Builder::Forward(Phase phase, int state, bool skipFirst)
@@ -634,12 +889,14 @@ float* Builder::Persistent(size_t elems)
   return m.Persistent(elems);
 }
 
-float* Builder::Slot(const std::string& name, size_t elems)
+float* Builder::Slot(const std::string& name, size_t elems, float init)
 {
   if (m.slots.count(name))
     throw std::invalid_argument("GraphModel: two optimizer buffers are both named " + name);
   float* p = m.Persistent(elems);
   m.slots[name] = {p, elems};
+  if (init != 0.0f)
+    m.slotInit[name] = init;
   return p;
 }
 
@@ -705,23 +962,38 @@ bool Builder::SupportsAdamOuterProduct() const
   return m.backend->SupportsAdamStepOuterProduct();
 }
 
+size_t Builder::LocalElems(int state) const
+{
+  return m.FullElems(state);
+}
+
 void Builder::ErrorTimesDerivative(Phase phase, int state, const float* err, float* dst)
 {
   const ActivationType act = m.spec.states[state].act;
+  const size_t count = m.FullElems(state);
+  const float* activated = m.Pooled(state) ? m.full[state] : m.mu[state];
+  if (m.Pooled(state))
+  {
+    float* unpooled = Temp(count);
+    Op& up = Emit(phase, OpKind::MaxUnpool);
+    up.pool = m.poolOf[state], up.M = Batch(), up.a = const_cast<float*>(err), up.dst = unpooled;
+    up.index = reinterpret_cast<int*>(m.poolIndex[state]);
+    err = unpooled;
+  }
   const bool residual = std::any_of(
       m.inEdges[state].begin(), m.inEdges[state].end(), [&](int i) { return m.spec.edges[i].residual; });
   if (!residual && m.backend->SupportsActivationDerivativeFromActivated(ToDerivativeType(act)))
   {
     Op& fused = Emit(phase, OpKind::ActDerivMul);
-    fused.dst = dst, fused.a = const_cast<float*>(err), fused.b = m.mu[state];
-    fused.n = Elems(state), fused.act = act;
+    fused.dst = dst, fused.a = const_cast<float*>(err), fused.b = const_cast<float*>(activated);
+    fused.n = count, fused.act = act;
     return;
   }
-  float* deriv = Temp(Elems(state));
+  float* deriv = Temp(count);
   Op& d = Emit(phase, OpKind::ActDeriv);
-  d.dst = deriv, d.a = m.pre[state], d.n = Elems(state), d.act = act;
+  d.dst = deriv, d.a = m.pre[state], d.n = count, d.act = act;
   Op& mul = Emit(phase, OpKind::Mul);
-  mul.dst = dst, mul.a = const_cast<float*>(err), mul.b = deriv, mul.n = Elems(state);
+  mul.dst = dst, mul.a = const_cast<float*>(err), mul.b = deriv, mul.n = count;
 }
 
 float* Builder::Mu(int state) const
@@ -756,6 +1028,21 @@ size_t Builder::ParamElems(const std::string& name) const
 
 void EmitGradient(Builder& b, Phase phase, const Gradient& g, float* dst, float alpha)
 {
+  if (g.convFilter)
+  {
+    Op& cf = b.Emit(phase, OpKind::ConvBackFilter);
+    cf.conv = g.geom, cf.M = b.Batch(), cf.a = g.a, cf.b = g.b, cf.dst = dst, cf.c0 = alpha;
+    cf.c = b.Temp(g.geom.Scratch((size_t)b.Batch()));
+    return;
+  }
+  if (g.convBias)
+  {
+    Op& cs = b.Emit(phase, OpKind::ChannelSum);
+    cs.M = b.Batch(), cs.N = g.geom.outC, cs.n = g.geom.ColCols();
+    cs.a = g.a, cs.dst = dst, cs.c0 = alpha;
+    cs.c = b.Temp(cs.n + (size_t)cs.M * cs.N);
+    return;
+  }
   if (g.sumRows)
   {
     Op& sr = b.Emit(phase, OpKind::SumRows);
@@ -798,6 +1085,11 @@ void Registry::RegisterSettle(const std::string& name, SettleDef def)
   settles[name] = std::move(def);
 }
 
+void Registry::RegisterPrecision(const std::string& name, PrecisionDef def)
+{
+  precisions[name] = std::move(def);
+}
+
 void Registry::RegisterPeriodic(const std::string& name, PeriodicDef def)
 {
   periodics[name] = std::move(def);
@@ -837,6 +1129,11 @@ const SettleDef& Registry::Settle(const std::string& name) const
   return Find(settles, name, "settle mode");
 }
 
+const PrecisionDef& Registry::Precision(const std::string& name) const
+{
+  return Find(precisions, name, "precision kind");
+}
+
 const PeriodicDef& Registry::Periodic(const std::string& name) const
 {
   return Find(periodics, name, "periodic job");
@@ -854,6 +1151,12 @@ void GraphModel::Impl::Compile()
   Registry& registry = Registry::Instance();
 
   const int ne = (int)spec.edges.size();
+  for (const EdgeSpec& ed : spec.edges)
+    if (ed.conv.inC > 0)
+    {
+      const ConvGeom g = GeometryOf(ed.conv);
+      backend->PrepareConvWorkspace(B, g.inC, g.inH, g.inW, g.outC, g.kH, g.kW, g.strideH, g.strideW, g.padH, g.padW);
+    }
   const bool recurrent = !temporalInto.empty();
   std::vector<const WeightRule*> ruleOf(ne, nullptr);
   for (const WeightRule& r : spec.weightRules)
@@ -891,7 +1194,7 @@ void GraphModel::Impl::Compile()
     {
       project.emplace_back();
       Op& cp = project.back();
-      cp.kind = OpKind::Copy, cp.dst = z[s], cp.a = mu[s], cp.n = Elems(s);
+      cp.kind = spec.compat.zeroStart ? OpKind::Zero : OpKind::Copy, cp.dst = z[s], cp.a = mu[s], cp.n = Elems(s);
     }
   }
   b.TerminalError(Phase::TerminalError);
@@ -955,18 +1258,23 @@ void GraphModel::Impl::Compile()
         if (const auto& hook = registry.ErrorTermKind(t.kind).feedback)
           hook(b, TermContext{r.edge, r, t});
 
-  for (int s : order)
-    if (!Cached(s))
-      b.Forward(Phase::Update, s, false);
+  if (!spec.compat.staleUpdate)
+    for (int s : order)
+      if (!Cached(s))
+        b.Forward(Phase::Update, s, false);
+  for (int s = 1; s <= n; ++s)
+    if (spec.states[s].precision.order == "before_weights" && !spec.states[s].precision.kind.empty())
+      registry.Precision(spec.states[s].precision.kind).update(b, s, true);
   for (int k = 0; k < ne; ++k)
   {
     const EdgeSpec& ed = spec.edges[k];
     const bool temporal = k >= pc;
     const WeightRule& rule = *ruleOf[k];
     const int dst = ed.dst;
-    if (temporal && std::any_of(rule.error.begin(), rule.error.end(), [](const ErrorTerm& t) { return t.kind != "local"; }))
-      throw std::invalid_argument("GraphModel: a temporal edge learns from its local error only");
-    float* local = Temp(Elems(dst));
+    const bool conv = ed.conv.inC > 0;
+    if ((temporal || conv) && std::any_of(rule.error.begin(), rule.error.end(), [](const ErrorTerm& t) { return t.kind != "local"; }))
+      throw std::invalid_argument("GraphModel: a temporal or convolution edge learns from its local error only");
+    float* local = Temp(FullElems(dst));
     b.ErrorTimesDerivative(Phase::Update, dst, e[dst], local);
     for (const ErrorTerm& t : rule.error)
       if (const auto& hook = registry.ErrorTermKind(t.kind).contribute)
@@ -977,11 +1285,19 @@ void GraphModel::Impl::Compile()
     w.ptr = param.at(ed.W), w.n = paramSize.at(ed.W), w.decays = true;
     w.grad.tA = true, w.grad.M = (int)Width(dst), w.grad.N = (int)Width(ed.src), w.grad.K = B;
     w.grad.a = local, w.grad.b = temporal ? prev[ed.src] : z[ed.src];
+    if (conv)
+    {
+      w.grad.tA = false, w.grad.M = w.grad.N = w.grad.K = 0;
+      w.grad.convFilter = true, w.grad.geom = GeometryOf(ed.conv);
+      w.grad.a = z[ed.src], w.grad.b = local;
+    }
     std::vector<StepParam> params{w};
     if (!temporal)
     {
       bias.ptr = param.at(ed.b), bias.n = paramSize.at(ed.b);
       bias.grad.sumRows = true, bias.grad.a = local, bias.grad.rows = B, bias.grad.cols = (int)Width(dst);
+      if (conv)
+        bias.grad.sumRows = false, bias.grad.convBias = true, bias.grad.geom = GeometryOf(ed.conv);
       params.push_back(bias);
     }
     registry.Optimizer(rule.opt.kind).lower(b, Phase::Update, rule.opt, params);
@@ -990,6 +1306,9 @@ void GraphModel::Impl::Compile()
   for (const PsiRule& pr : spec.psiRules)
     if (const auto& hook = registry.PsiTarget(pr.target).update)
       hook(b, pr, pr.state);
+  for (int s = 1; s <= n; ++s)
+    if (spec.states[s].precision.order == "after_weights" && !spec.states[s].precision.kind.empty())
+      registry.Precision(spec.states[s].precision.kind).update(b, s, false);
 }
 
 void GraphModel::Impl::Summarize()
@@ -1047,6 +1366,7 @@ GraphModel::GraphModel(const GraphSpec& spec, size_t batchSize, DeviceType devic
     for (Op& o : *program)
     {
       o.dst = m.Remap(o.dst), o.a = m.Remap(o.a), o.b = m.Remap(o.b), o.c = m.Remap(o.c), o.d = m.Remap(o.d);
+      o.index = reinterpret_cast<int*>(m.Remap(reinterpret_cast<float*>(o.index)));
       o.scalarDev = m.Remap(const_cast<float*>(o.scalarDev));
       o.counter = reinterpret_cast<int*>(m.Remap(reinterpret_cast<float*>(o.counter)));
     }
@@ -1070,6 +1390,8 @@ GraphModel::GraphModel(const GraphSpec& spec, size_t batchSize, DeviceType devic
       p = m.Remap(p);
   for (auto& [name, slot] : m.slots)
     slot.first = m.Remap(slot.first);
+  for (const auto& [name, value] : m.slotInit)
+    m.backend->Fill(m.slots.at(name).first, m.slots.at(name).second, value);
   for (auto& [name, p] : m.param)
     p = m.Remap(p);
 }

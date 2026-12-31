@@ -22,6 +22,22 @@ enum class Role
   Terminal
 };
 
+/// @brief Scales a state's error by a learned precision. An empty `kind` means no weighting.
+/// `order` says whether the precision learns before or after the weights of the same step.
+struct PrecisionSpec
+{
+  std::string kind;
+  std::string rate;
+  std::string order = "after_weights";
+};
+
+/// @brief Max pooling applied to a state's activated prediction. The state's width is the pooled size and every
+/// edge into it must be a convolution. `kH == 0` is no pooling.
+struct PoolSpec
+{
+  int kH = 0, kW = 0, strideH = 1, strideW = 1;
+};
+
 struct StateSpec
 {
   std::string name;
@@ -29,6 +45,17 @@ struct StateSpec
   Role role = Role::Hidden;
   ActivationType act = ActivationType::LINEAR;
   bool crossEntropy = false;
+  PrecisionSpec precision;
+  PoolSpec pool;
+};
+
+/// @brief Makes an edge a convolution. The source and destination states are read as channels * height *
+/// width, the weight holds [outC, inC, kH, kW] and the bias one value per output channel. `inC == 0` is a
+/// dense edge.
+struct ConvSpec
+{
+  int inC = 0, inH = 0, inW = 0, outC = 0;
+  int kH = 0, kW = 0, strideH = 1, strideW = 1, padH = 0, padW = 0;
 };
 
 struct EdgeSpec
@@ -40,6 +67,7 @@ struct EdgeSpec
   bool residual = false;
   /// Reads the source as it was after the previous sample. Read-only for learning, no bias.
   bool temporal = false;
+  ConvSpec conv;
 };
 
 struct ErrorTerm
@@ -57,6 +85,8 @@ struct OptSpec
   std::string kind = "sgd";
   std::string lr;
   std::string decay;
+  /// Extra named scalars for a rule that needs more than a rate, such as a momentum coefficient.
+  std::map<std::string, std::string> args;
 };
 
 struct WeightRule
@@ -79,10 +109,15 @@ struct PsiRule
 };
 
 /// @brief `feedbackBeforeSettle` reproduces DKPPCN: direct feedback runs before the settle steps, which
-/// then recompute every prediction from the changed weights.
+/// then recompute every prediction from the changed weights. `staleUpdate` reproduces the precision-weighted
+/// network: the weights learn from the errors and derivatives of the last settle step, before its belief
+/// update, with no refresh in between. `zeroStart` begins settling from zero hidden beliefs where the usual
+/// start is the prediction.
 struct Compat
 {
   bool feedbackBeforeSettle = false;
+  bool staleUpdate = false;
+  bool zeroStart = false;
 };
 
 struct PeriodicSpec

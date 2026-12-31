@@ -38,6 +38,64 @@ def dact(name: str, pre: np.ndarray) -> np.ndarray:
     return np.ones_like(pre)
 
 
+def out_dim(size: int, k: int, stride: int, pad: int) -> int:
+    return (size + 2 * pad - k) // stride + 1
+
+
+def im2col(x: np.ndarray, c: dict[str, int]) -> np.ndarray:
+    """[B, inC*H*W] to [B, outH*outW, inC*kH*kW], rows ordered channel, then ky, then kx."""
+    B = x.shape[0]
+    oh, ow = out_dim(c["in_h"], c["k_h"], c["stride_h"], c["pad_h"]), out_dim(c["in_w"], c["k_w"], c["stride_w"], c["pad_w"])
+    xp = np.pad(x.reshape(B, c["in_c"], c["in_h"], c["in_w"]), ((0, 0), (0, 0), (c["pad_h"],) * 2, (c["pad_w"],) * 2))
+    cols = np.empty((B, c["in_c"], c["k_h"], c["k_w"], oh, ow), F)
+    for ky in range(c["k_h"]):
+        for kx in range(c["k_w"]):
+            cols[:, :, ky, kx] = xp[:, :, ky : ky + c["stride_h"] * oh : c["stride_h"], kx : kx + c["stride_w"] * ow : c["stride_w"]]
+    return cols.transpose(0, 4, 5, 1, 2, 3).reshape(B, oh * ow, -1)
+
+
+def col2im(cols: np.ndarray, c: dict[str, int]) -> np.ndarray:
+    B = cols.shape[0]
+    oh, ow = out_dim(c["in_h"], c["k_h"], c["stride_h"], c["pad_h"]), out_dim(c["in_w"], c["k_w"], c["stride_w"], c["pad_w"])
+    cols = cols.reshape(B, oh, ow, c["in_c"], c["k_h"], c["k_w"])
+    xp = np.zeros((B, c["in_c"], c["in_h"] + 2 * c["pad_h"], c["in_w"] + 2 * c["pad_w"]), F)
+    for ky in range(c["k_h"]):
+        for kx in range(c["k_w"]):
+            xp[:, :, ky : ky + c["stride_h"] * oh : c["stride_h"], kx : kx + c["stride_w"] * ow : c["stride_w"]] += cols[:, :, :, :, ky, kx].transpose(0, 3, 1, 2)
+    ph, pw = c["pad_h"], c["pad_w"]
+    return xp[:, :, ph : ph + c["in_h"], pw : pw + c["in_w"]].reshape(B, -1)
+
+
+def pool_geometry(state: dict[str, Any], conv: dict[str, int]) -> dict[str, int]:
+    p = state["pool"]
+    sh, sw = p.get("stride_h", p["k_h"]), p.get("stride_w", p["k_w"])
+    oh, ow = out_dim(conv["in_h"], conv["k_h"], conv["stride_h"], conv["pad_h"]), out_dim(conv["in_w"], conv["k_w"], conv["stride_w"], conv["pad_w"])
+    return {"C": conv["out_c"], "H": oh, "W": ow, "k_h": p["k_h"], "k_w": p["k_w"], "stride_h": sh, "stride_w": sw,
+            "out_h": (oh - p["k_h"]) // sh + 1, "out_w": (ow - p["k_w"]) // sw + 1}
+
+
+def max_pool(x: np.ndarray, g: dict[str, int]) -> tuple[np.ndarray, np.ndarray]:
+    """[B, C*H*W] to [B, C*outH*outW], and which offset of each window won (the first one on a tie)."""
+    B = x.shape[0]
+    x4 = x.reshape(B, g["C"], g["H"], g["W"])
+    windows = np.stack([
+        x4[:, :, py : py + g["stride_h"] * g["out_h"] : g["stride_h"], px : px + g["stride_w"] * g["out_w"] : g["stride_w"]]
+        for py in range(g["k_h"]) for px in range(g["k_w"])
+    ], axis=2)
+    win = windows.argmax(axis=2)
+    return np.take_along_axis(windows, win[:, :, None], axis=2)[:, :, 0].reshape(B, -1).astype(F), win
+
+
+def max_unpool(err: np.ndarray, win: np.ndarray, g: dict[str, int]) -> np.ndarray:
+    B = err.shape[0]
+    err4 = err.reshape(B, g["C"], g["out_h"], g["out_w"])
+    out = np.zeros((B, g["C"], g["H"], g["W"]), F)
+    for k in range(g["k_h"] * g["k_w"]):
+        py, px = divmod(k, g["k_w"])
+        out[:, :, py : py + g["stride_h"] * g["out_h"] : g["stride_h"], px : px + g["stride_w"] * g["out_w"] : g["stride_w"]] += err4 * (win == k)
+    return out.reshape(B, -1)
+
+
 def softmax(x: np.ndarray) -> np.ndarray:
     e = np.exp(x - x.max(axis=1, keepdims=True))
     return (e / e.sum(axis=1, keepdims=True)).astype(F)
@@ -67,11 +125,65 @@ class Interpreter:
         self.cache: dict[str, tuple[np.ndarray, np.ndarray]] = {}
         self.ipc = bool(spec["settle"].get("ipc"))
         self.epc = bool(spec["settle"].get("epc"))
+        self.prec = {
+            n: {"p": np.ones(s["width"], F), "logp": np.zeros(s["width"], F), **s["precision"]}
+            for n, s in self.states.items()
+            if "precision" in s
+        }
+        self.raw: dict[str, np.ndarray] = {}
         self.weight_rules = {r["edge"]: (i, r) for i, r in enumerate(spec["rules"]) if r["kind"] == "weights"}
         self.psi_rules = [(i, r) for i, r in enumerate(spec["rules"]) if r["kind"] == "psi"]
         if self.epc and any(e["kind"] == "temporal" for e in spec["edges"]):
             raise ValueError("ePC with temporal edges is not specified")
 
+
+    def _matrix(self, e: dict[str, Any]) -> np.ndarray:
+        """The weight as a [out, in] matrix. For a convolution that is a view, so updates land in the param."""
+        W = self.p[e["W"]]
+        return W.reshape(W.shape[0], -1) if e.get("conv") else W
+
+    def _spread(self, e: dict[str, Any], x: np.ndarray) -> np.ndarray:
+        """What the edge predicts from a source, before the bias."""
+        if not e.get("conv"):
+            return x @ self.p[e["W"]].T
+        out = im2col(x, e["conv"]) @ self._matrix(e).T
+        return out.transpose(0, 2, 1).reshape(x.shape[0], -1).astype(F)
+
+    def _gather(self, e: dict[str, Any], g: np.ndarray) -> np.ndarray:
+        """An error at the destination carried back to the source."""
+        if not e.get("conv"):
+            return g @ self.p[e["W"]]
+        c = e["conv"]
+        B = g.shape[0]
+        S = out_dim(c["in_h"], c["k_h"], c["stride_h"], c["pad_h"]) * out_dim(c["in_w"], c["k_w"], c["stride_w"], c["pad_w"])
+        return col2im(g.reshape(B, c["out_c"], S).transpose(0, 2, 1) @ self._matrix(e), c)
+
+    def _weight_grad(self, e: dict[str, Any], local: np.ndarray, src: np.ndarray) -> np.ndarray:
+        if not e.get("conv"):
+            return local.T @ src
+        c = e["conv"]
+        B = local.shape[0]
+        S = local.shape[1] // c["out_c"]
+        return np.einsum("bos,bsr->or", local.reshape(B, c["out_c"], S), im2col(src, c)).astype(F)
+
+    def _bias_grad(self, e: dict[str, Any], local: np.ndarray) -> np.ndarray:
+        if not e.get("conv"):
+            return local.sum(axis=0)
+        return local.reshape(local.shape[0], e["conv"]["out_c"], -1).sum(axis=(0, 2))
+
+    def _bias_row(self, e: dict[str, Any]) -> np.ndarray:
+        b = self.p[e["b"]]
+        if not e.get("conv"):
+            return b
+        c = e["conv"]
+        return np.repeat(b, out_dim(c["in_h"], c["k_h"], c["stride_h"], c["pad_h"]) * out_dim(c["in_w"], c["k_w"], c["stride_w"], c["pad_w"]))
+
+    def _local(self, name: str, err: np.ndarray, pre: np.ndarray) -> np.ndarray:
+        """An error at a state's prediction carried back through its pooling and activation."""
+        if "pool" in self.states[name]:
+            g = pool_geometry(self.states[name], self._in_edges(name)[0]["conv"])
+            err = max_unpool(err, max_pool(act(self.states[name]["act"], pre), g)[1], g)
+        return (err * dact(self.states[name]["act"], pre)).astype(F)
 
     def _in_edges(self, name: str) -> list[dict[str, Any]]:
         return [e for e in self.spec["edges"] if e["dst"] == name]
@@ -90,11 +202,13 @@ class Interpreter:
         cached = self.stale_input_pre and all(e["src"] == self.inp and e["kind"] == "predict" for e in edges)
         if cached and name in self.cache:
             return self.cache[name]
-        pre = sum((self._source(e, z) @ self.p[e["W"]].T for e in edges), np.zeros_like(z[name]))
+        pre = sum(self._spread(e, self._source(e, z)) for e in edges)
         for e in edges:
             if e.get("b"):
-                pre = pre + self.p[e["b"]]
+                pre = pre + self._bias_row(e)
         mu = act(self.states[name]["act"], pre)
+        if "pool" in self.states[name]:
+            mu, _ = max_pool(mu, pool_geometry(self.states[name], edges[0]["conv"]))
         for e in edges:
             if e.get("residual"):
                 mu = mu + z[e["src"]]
@@ -113,7 +227,23 @@ class Interpreter:
     def _error(self, name: str, z: np.ndarray, mu: np.ndarray) -> np.ndarray:
         if self.states[name].get("loss") == "ce":
             return (z - softmax(mu)).astype(F)
-        return (z - mu).astype(F)
+        raw = (z - mu).astype(F)
+        if name in self.prec:
+            self.raw[name] = raw
+            return (self.prec[name]["p"] * raw).astype(F)
+        return raw
+
+    def _learn_precision(self, e: dict[str, np.ndarray], order: str) -> None:
+        """One step on E = sum 0.5 * p * e^2 - 0.5 * log p, per unit, from the raw error of the last settling step."""
+        for n, pr in self.prec.items():
+            if pr.get("order", "after_weights") != order:
+                continue
+            raw = self.raw[n]
+            grad = (F(0.5) * (pr["p"] * raw * raw - F(1))).mean(axis=0).astype(F)
+            pr["logp"] = np.clip(pr["logp"] - self.sc[pr["rate"]] * grad, F(-5), F(5)).astype(F)
+            pr["p"] = np.exp(pr["logp"]).astype(F)
+            if order == "before_weights":
+                e[n] = (pr["p"] * raw).astype(F)
 
 
     def predict(self, x: np.ndarray, advance: bool = False) -> np.ndarray:
@@ -132,6 +262,7 @@ class Interpreter:
         z = {n: np.zeros((B, s["width"]), F) for n, s in self.states.items()}
         e = {n: np.zeros((B, s["width"]), F) for n, s in self.states.items()}
         z[self.inp], z[self.term] = x, y
+        self.raw = {n: np.zeros((B, self.states[n]["width"]), F) for n in self.prec}
         self.cache = {}
         self._project(z, clamped={self.inp, self.term})
         mu, _ = self._forward(z)
@@ -148,8 +279,10 @@ class Interpreter:
 
         self.last = (z, e)
         pending = self._feedback_phase(z, e)
+        self._learn_precision(e, "before_weights")
         if not self.ipc:  # under iPC the weights already updated inside every settling step
             self._update_weights(z, e, pending)
+        self._learn_precision(e, "after_weights")
         self._housekeeping(z)
 
     def _project(self, z: dict[str, np.ndarray], clamped: set[str]) -> None:
@@ -172,7 +305,7 @@ class Interpreter:
             skip = np.zeros_like(z[n])
             for ed in self._out_edges(n):
                 j = ed["dst"]
-                fb += (e[j] * dact(self.states[j]["act"], pre[j])) @ self.p[ed["W"]]
+                fb += self._gather(ed, self._local(j, e[j], pre[j]))
                 if ed.get("residual"):
                     skip += e[j]
             z[n] = (z[n] + ir * (fb - e[n])).astype(F)
@@ -232,7 +365,7 @@ class Interpreter:
         for ei, (ri, rule) in self.weight_rules.items():
             edge = self.spec["edges"][ei]
             j = edge["dst"]
-            local = (e[j] * dact(self.states[j]["act"], pre[j])).astype(F)
+            local = self._local(j, e[j], pre[j])
             if ei in pending:
                 local = local + pending[ei]
             self._opt_weights(ri, rule, edge, local, self._source(edge, z), B)
@@ -259,19 +392,20 @@ class Interpreter:
         opt = rule["opt"]
         lr = self.sc[opt["lr"]]
         decay = self.sc[opt["decay"]] if opt.get("decay") else F(0)
-        W = self.p[edge["W"]]
+        W = self._matrix(edge)
         b = self.p[edge["b"]] if edge.get("b") else None
+        grad = self._weight_grad(edge, local, src)
         if opt["kind"] == "sgd":
             if decay > 0:
                 W *= F(1) - decay
-            W += (lr / F(B)) * (local.T @ src)
+            W += (lr / F(B)) * grad
             if b is not None:
-                b += (lr / F(B)) * local.sum(axis=0)
+                b += (lr / F(B)) * self._bias_grad(edge, local)
             return
         t = self._count(("w", ri))  # one counter per update, shared by W and b
-        self._adam(("W", ri), t, W, (-(local.T @ src)).astype(F), lr, decay if opt["kind"] == "adamw" else F(0))
+        self._adam(("W", ri), t, W, (-grad).astype(F), lr, decay if opt["kind"] == "adamw" else F(0))
         if b is not None:
-            self._adam(("b", ri), t, b, (-local.sum(axis=0)).astype(F), lr, F(0))
+            self._adam(("b", ri), t, b, (-self._bias_grad(edge, local)).astype(F), lr, F(0))
 
     def _opt_psi(self, ri: int, r: dict[str, Any], z: np.ndarray, err: np.ndarray, B: int) -> None:
         opt = r["opt"]

@@ -8,6 +8,7 @@ if(DEEPITY_BUILD_PYTHON_BINDINGS AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
         bindings/pybinding.cpp
         bindings/AttentionBindings.cpp
         bindings/GraphBindings.cpp
+        bindings/GraphExtension.cpp
         bindings/LayerBindings.cpp
         bindings/NetworkBindings.cpp
         bindings/QuantFormatBindings.cpp

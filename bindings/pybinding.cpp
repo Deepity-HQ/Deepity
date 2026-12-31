@@ -26,4 +26,5 @@ NB_MODULE(deepity, m)
   bind_quant_formats(m);
   bind_attention_layers(m);
   bind_graph(m);
+  bind_graph_extension(m);
 }

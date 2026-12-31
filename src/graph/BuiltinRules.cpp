@@ -212,6 +212,52 @@ void LowerOrthogonality(Builder& b, const PeriodicSpec& job)
   }
 }
 
+struct PrecisionBuffers
+{
+  float *p, *logP, *raw;
+};
+
+PrecisionBuffers PrecisionOf(Builder& b, int s)
+{
+  const std::string& name = b.Spec().states[s].name;
+  float*& p = b.Shared("precision/p/" + name);
+  float*& logP = b.Shared("precision/logp/" + name);
+  float*& raw = b.Shared("precision/raw/" + name);
+  if (!p)
+  {
+    p = b.Slot("precision/" + name + ".p", b.Width(s), 1.0f);
+    logP = b.Slot("precision/" + name + ".logp", b.Width(s));
+    raw = b.Persistent(b.Elems(s));
+    Op& clear = b.Emit(Phase::Reset, OpKind::Zero);
+    clear.dst = raw, clear.n = b.Elems(s);
+  }
+  return {p, logP, raw};
+}
+
+void Weigh(Builder& b, Phase phase, int s, const PrecisionBuffers& pb)
+{
+  Op& w = b.Emit(phase, OpKind::MulBroadcast);
+  w.dst = b.Error(s), w.a = pb.raw, w.b = pb.p, w.M = b.Batch(), w.N = (int)b.Width(s), w.n = b.Elems(s);
+}
+
+void LowerDiagonalError(Builder& b, Phase phase, int s)
+{
+  const PrecisionBuffers pb = PrecisionOf(b, s);
+  Op& er = b.Emit(phase, OpKind::Error);
+  er.dst = pb.raw, er.a = b.State(s), er.b = b.Mu(s), er.n = b.Elems(s);
+  Weigh(b, phase, s, pb);
+}
+
+void LowerDiagonalUpdate(Builder& b, int s, bool reweight)
+{
+  const PrecisionBuffers pb = PrecisionOf(b, s);
+  Op& up = b.Emit(Phase::Update, OpKind::PrecisionUpdate);
+  up.dst = pb.p, up.b = pb.logP, up.a = pb.raw, up.M = b.Batch(), up.N = (int)b.Width(s);
+  up.scalar = b.Scalar(b.Spec().states[s].precision.rate), up.c0 = 0.0f, up.c1 = 1.0f;
+  if (reweight)
+    Weigh(b, Phase::Update, s, pb);
+}
+
 void LowerSettle(Builder& b, bool ipc)
 {
   const int n = b.Terminal();
@@ -222,10 +268,7 @@ void LowerSettle(Builder& b, bool ipc)
       b.Forward(Phase::Settle, s, !recompute);
   for (int s : b.Order())
     if (s < n)
-    {
-      Op& er = b.Emit(Phase::Settle, OpKind::Error);
-      er.dst = b.Error(s), er.a = b.State(s), er.b = b.Mu(s), er.n = b.Elems(s);
-    }
+      b.EmitError(Phase::Settle, s);
   b.TerminalError(Phase::Settle);
 
   std::map<int, float*> local;
@@ -236,7 +279,7 @@ void LowerSettle(Builder& b, bool ipc)
       needed = !spec.edges[i].temporal && spec.edges[i].dst == d && spec.edges[i].src != 0;
     if (!needed)
       continue;
-    local[d] = b.Temp(b.Elems(d));
+    local[d] = b.Temp(b.LocalElems(d));
     b.ErrorTimesDerivative(Phase::Settle, d, b.Error(d), local[d]);
   }
   for (int s : b.Order())
@@ -248,6 +291,20 @@ void LowerSettle(Builder& b, bool ipc)
     for (int i : b.OutEdges(s))
     {
       const EdgeSpec& ed = spec.edges[i];
+      if (ed.conv.inC > 0)
+      {
+        float* into = firstTerm ? scratch : b.Temp(b.Elems(s));
+        Op& cv = b.Emit(Phase::Settle, OpKind::ConvBackData);
+        cv.conv = GeometryOf(ed.conv), cv.M = b.Batch(), cv.a = local.at(ed.dst), cv.b = b.Param(ed.W);
+        cv.dst = into, cv.c = b.Temp(cv.conv.Scratch((size_t)b.Batch()));
+        if (!firstTerm)
+        {
+          Op& add = b.Emit(Phase::Settle, OpKind::Axpy);
+          add.dst = scratch, add.a = into, add.n = b.Elems(s);
+        }
+        firstTerm = false;
+        continue;
+      }
       Op& mm = b.Emit(Phase::Settle, OpKind::MatMul);
       mm.M = b.Batch(), mm.N = (int)b.Width(s), mm.K = (int)b.Width(ed.dst), mm.beta = firstTerm ? 0.0f : 1.0f;
       mm.a = local.at(ed.dst), mm.b = b.Param(ed.W), mm.dst = scratch;
@@ -324,6 +381,7 @@ void RegisterBuiltinRules(Registry& r)
   r.RegisterSettle("epc", {LowerEpc, false, true});
   r.RegisterSettle("ipc", {[](Builder& b) { LowerSettle(b, true); }, true});
   r.RegisterPeriodic("orthogonality", {LowerOrthogonality});
+  r.RegisterPrecision("diagonal", {LowerDiagonalError, LowerDiagonalUpdate});
   r.RegisterPsiTarget("hebbian", {nullptr, LowerHebbian, nullptr, nullptr});
   r.RegisterPsiTarget("chain", {nullptr, nullptr, ChainFeedback, ChainSeat});
   r.RegisterPsiTarget("alias", {[](const PsiRule& rule) { return rule.of; }, nullptr, nullptr, nullptr});

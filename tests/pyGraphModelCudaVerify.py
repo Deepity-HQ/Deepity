@@ -82,6 +82,17 @@ compare("residual", cases.fullpcn_spec([6, 8, 8, 8, 3], ["tanh"] * 3 + ["linear"
 compare("DFP chain", cases.with_chain(cases.fullpcn_spec(S, A, fl=5e-2, lr=1e-2), rate="fl"), 4, 2)
 compare("orthogonality job", cases.with_orthogonality(cases.fullpcn_spec(S, A, feedback="off"), every=2, rate=0.05), 4, 1)
 compare("streaming with a carried state", cases.streaming_spec(3, 4, 2), 3, 2)
+compare("precision weighting, updated after the weights", cases.with_precision(cases.fullpcn_spec(S, A, feedback="off"), rate=5e-2), 4, 2)
+compare("precision weighting, updated before the weights, AdamW",
+        cases.with_precision(cases.fullpcn_spec(S, A, opt="adamw", feedback="off", lr=1e-3), rate=5e-2, order="before_weights"), 4, 2)
+compare("precision-weighted network of the C++ library", cases.discriminative_spec(S, A, order="after_weights", zero_start=True), 4, 3)
+compare("convolutions", cases.conv_spec((2, 6, 6), [(4, 3, 1, 1, "tanh"), (3, 3, 2, 1, "linear")], opt="adamw", lr=1e-3, stale_update=False), 4, 2)
+compare("convolutions into a dense head with cross-entropy",
+        cases.conv_spec((2, 6, 6), [(4, 3, 1, 1, "relu"), (4, 3, 2, 1, "tanh")], head=(5, "linear"), loss="ce", stale_update=False), 4, 2)
+compare("a residual convolution", cases.conv_spec((2, 6, 6), [(4, 3, 1, 1, "tanh"), (4, 3, 1, 1, "tanh"), (3, 3, 1, 1, "linear")], residual=True, stale_update=False), 4, 2)
+compare("max pooling", cases.conv_spec((2, 6, 6), [(4, 3, 1, 1, "tanh", 2), (3, 3, 1, 1, "linear")], opt="adamw", lr=1e-3, stale_update=False), 4, 2)
+compare("max pooling with relu into a dense head",
+        cases.conv_spec((2, 6, 6), [(4, 3, 1, 1, "relu", 2), (4, 3, 1, 1, "relu", 3)], head=(5, "linear"), stale_update=False), 3, 2)
 DIAMOND = [("x", 5, "linear"), ("a", 6, "tanh"), ("b", 6, "tanh"), ("c", 7, "tanh"), ("y", 3, "linear")]
 compare("diamond graph", cases.graph_spec(DIAMOND, [("x", "a"), ("x", "b"), ("a", "c"), ("b", "c"), ("c", "y")], opt="adamw", lr=1e-3), 4, 2)
 

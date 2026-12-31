@@ -39,6 +39,9 @@ OptSpec ParseOpt(const nb::handle& o)
   opt.lr = Get<std::string>(o, "lr");
   if (Has(o, "decay"))
     opt.decay = Get<std::string>(o, "decay");
+  if (Has(o, "args"))
+    for (auto [k, v] : nb::cast<nb::dict>(o["args"]))
+      opt.args[nb::cast<std::string>(k)] = nb::cast<std::string>(v);
   return opt;
 }
 
@@ -58,6 +61,8 @@ GraphSpec ParseSpec(const nb::dict& d)
   {
     nb::handle c = d["compat"];
     spec.compat.feedbackBeforeSettle = Has(c, "feedback_before_settle") && nb::cast<bool>(c["feedback_before_settle"]);
+    spec.compat.staleUpdate = Has(c, "stale_update") && nb::cast<bool>(c["stale_update"]);
+    spec.compat.zeroStart = Has(c, "zero_start") && nb::cast<bool>(c["zero_start"]);
   }
   if (d.contains("periodic"))
     for (nb::handle j : nb::cast<nb::list>(d["periodic"]))
@@ -82,6 +87,20 @@ GraphSpec ParseSpec(const nb::dict& d)
     st.role = role == "input" ? Role::Input : role == "terminal" ? Role::Terminal : Role::Hidden;
     st.act = resolveActEnum(Get<std::string>(s, "act"));
     st.crossEntropy = Has(s, "loss") && Get<std::string>(s, "loss") == "ce";
+    if (Has(s, "precision"))
+    {
+      nb::handle pr = s["precision"];
+      st.precision.kind = Get<std::string>(pr, "kind");
+      st.precision.rate = Get<std::string>(pr, "rate");
+      if (Has(pr, "order"))
+        st.precision.order = Get<std::string>(pr, "order");
+    }
+    if (Has(s, "pool"))
+    {
+      nb::handle p = s["pool"];
+      st.pool = {nb::cast<int>(p["k_h"]), nb::cast<int>(p["k_w"]), Has(p, "stride_h") ? nb::cast<int>(p["stride_h"]) : nb::cast<int>(p["k_h"]),
+                 Has(p, "stride_w") ? nb::cast<int>(p["stride_w"]) : nb::cast<int>(p["k_w"])};
+    }
     index[st.name] = (int)spec.states.size();
     spec.states.push_back(st);
   }
@@ -93,6 +112,13 @@ GraphSpec ParseSpec(const nb::dict& d)
     ed.W = Get<std::string>(e, "W");
     ed.residual = Has(e, "residual") && nb::cast<bool>(e["residual"]);
     ed.temporal = Has(e, "kind") && Get<std::string>(e, "kind") == "temporal";
+    if (Has(e, "conv"))
+    {
+      nb::handle c = e["conv"];
+      auto at = [&](const char* key, int fallback) { return Has(c, key) ? nb::cast<int>(c[key]) : fallback; };
+      ed.conv = {at("in_c", 0), at("in_h", 0), at("in_w", 0), at("out_c", 0), at("k_h", 0),
+                 at("k_w", 0), at("stride_h", 1), at("stride_w", 1), at("pad_h", 0), at("pad_w", 0)};
+    }
     if (!e["b"].is_none())
       ed.b = Get<std::string>(e, "b");
     spec.edges.push_back(ed);

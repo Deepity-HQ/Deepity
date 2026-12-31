@@ -150,3 +150,70 @@ def graph_spec(
     return {"scalars": {"lr": lr, "ir": ir, "fl": fl, "decay": decay}, "states": spec_states, "edges": spec_edges,
             "params": params, "rules": rules, "periodic": [], "settle": {"ipc": ipc, "epc": False},
             "compat": {"stale_input_pre": True}}
+
+
+def with_precision(spec: dict[str, Any], rate: float = 1e-2, order: str = "after_weights",
+                   terminal: bool = True) -> dict[str, Any]:
+    """Gives every hidden state a learned per-unit precision, and the terminal one too unless it is
+    cross-entropy or `terminal` is off."""
+    spec = copy.deepcopy(spec)
+    spec["scalars"]["pr"] = rate
+    for st in spec["states"]:
+        if st["role"] == "hidden" or (terminal and st["role"] == "terminal" and st.get("loss") != "ce"):
+            st["precision"] = {"kind": "diagonal", "rate": "pr", "order": order}
+    return spec
+
+
+def discriminative_spec(sizes: list[int], acts: list[str], *, order: str, rate: float = 5e-2, opt: str = "sgd",
+                        lr: float = 1e-2, ir: float = 0.1, decay: float = 1e-3, zero_start: bool = False) -> dict[str, Any]:
+    """The precision-weighted network of the C++ library: hidden states carry a precision, the terminal does not,
+    and the weights learn from the last settling step as it was. `before_weights` with a projected start is
+    train_step_with_projection, `after_weights` with a zero start is train_step."""
+    spec = with_precision(fullpcn_spec(sizes, acts, opt=opt, feedback="off", lr=lr, ir=ir, decay=decay),
+                          rate=rate, order=order, terminal=False)
+    spec["compat"] = {"stale_input_pre": True, "stale_update": True, "zero_start": zero_start}
+    return spec
+
+
+def conv_spec(input_shape: tuple[int, int, int], layers: list[tuple[int, int, int, int, str]], *, head: tuple[int, str] | None = None,
+              loss: str = "mse", residual: bool = False, opt: str = "sgd", lr: float = 1e-2, ir: float = 0.1,
+              decay: float = 1e-3, zero_start: bool = False, stale_update: bool = True) -> dict[str, Any]:
+    """A chain of convolution edges. layers = [(out channels, kernel, stride, pad, activation[, pool window])]. Without a head
+    the last state is the terminal and holds the last convolution's output, as the library's convolutional
+    networks do. A head = (width, activation) adds a dense edge from the last convolution to the terminal."""
+    channels, height, width = input_shape
+    states = [{"name": "x", "width": channels * height * width, "role": "input", "act": "linear"}]
+    edges, params, rules = [], {}, []
+
+    def add_rule(i: int) -> None:
+        rules.append({"kind": "weights", "edge": i, "error": [{"kind": "local"}], "opt": {"kind": opt, "lr": "lr", "decay": "decay"}})
+
+    for i, (out_c, k, stride, pad, act, *pooling) in enumerate(layers):
+        out_h, out_w = (height + 2 * pad - k) // stride + 1, (width + 2 * pad - k) // stride + 1
+        last = i == len(layers) - 1 and head is None
+        state = {"name": "y" if last else f"h{i + 1}", "width": out_c * out_h * out_w, "role": "terminal" if last else "hidden", "act": act}
+        if pooling:
+            window, step = pooling[0], pooling[0]
+            state["pool"] = {"k_h": window, "k_w": window, "stride_h": step, "stride_w": step}
+            out_h, out_w = (out_h - window) // step + 1, (out_w - window) // step + 1
+            state["width"] = out_c * out_h * out_w
+        if last:
+            state["loss"] = loss
+        states.append(state)
+        conv = {"in_c": channels, "in_h": height, "in_w": width, "out_c": out_c, "k_h": k, "k_w": k,
+                "stride_h": stride, "stride_w": stride, "pad_h": pad, "pad_w": pad}
+        same = states[i]["width"] == state["width"]
+        edges.append({"kind": "predict", "src": states[i]["name"], "dst": state["name"], "W": f"W{i}", "b": f"b{i}",
+                      "residual": bool(residual and same and 1 <= i), "conv": conv})
+        params[f"W{i}"], params[f"b{i}"] = [out_c, channels, k, k], [out_c]
+        add_rule(i)
+        channels, height, width = out_c, out_h, out_w
+    if head is not None:
+        i = len(layers)
+        states.append({"name": "y", "width": head[0], "role": "terminal", "act": head[1], "loss": loss})
+        edges.append({"kind": "predict", "src": states[i]["name"], "dst": "y", "W": f"W{i}", "b": f"b{i}", "residual": False})
+        params[f"W{i}"], params[f"b{i}"] = [head[0], states[i]["width"]], [head[0]]
+        add_rule(i)
+    return {"scalars": {"lr": lr, "ir": ir, "fl": 0.0, "decay": decay}, "states": states, "edges": edges, "params": params,
+            "rules": rules, "periodic": [], "settle": {"ipc": False, "epc": False},
+            "compat": {"stale_input_pre": True, "stale_update": stale_update, "zero_start": zero_start}}

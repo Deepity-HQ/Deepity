@@ -45,11 +45,13 @@ public:
   /// Appends the prediction of `state` from its in-edges and its activation.
   void Forward(Phase phase, int state, bool skipFirst);
   void TerminalError(Phase phase);
+  /// Appends the error of `state`, scaled by its precision when it has one.
+  void EmitError(Phase phase, int state);
 
   float* Temp(size_t elems);
   float* Persistent(size_t elems);
-  /// A persistent buffer that a trainable model file saves under `name`.
-  float* Slot(const std::string& name, size_t elems);
+  /// A persistent buffer that a trainable model file saves under `name`, starting at `init`.
+  float* Slot(const std::string& name, size_t elems, float init = 0.0f);
   /// A step counter that a trainable model file saves under `name`.
   int* Counter(const std::string& name);
   float*& Shared(const std::string& key);
@@ -64,6 +66,8 @@ public:
   int Terminal() const;
   size_t Width(int state) const;
   size_t Elems(int state) const;
+  /// The size of the error at a state's activation: larger than Elems() when the state is pooled.
+  size_t LocalElems(int state) const;
   float* State(int state) const;
   float* Error(int state) const;
   float* Pre(int state) const;
@@ -86,6 +90,17 @@ private:
   GraphModel::Impl& m;
 };
 
+/// @brief The geometry of a convolution edge, with the output size worked out from the input.
+inline ConvGeom GeometryOf(const ConvSpec& c) noexcept
+{
+  ConvGeom g;
+  g.inC = c.inC, g.inH = c.inH, g.inW = c.inW, g.outC = c.outC;
+  g.kH = c.kH, g.kW = c.kW, g.strideH = c.strideH, g.strideW = c.strideW, g.padH = c.padH, g.padW = c.padW;
+  g.outH = c.strideH > 0 ? (c.inH + 2 * c.padH - c.kH) / c.strideH + 1 : 0;
+  g.outW = c.strideW > 0 ? (c.inW + 2 * c.padW - c.kW) / c.strideW + 1 : 0;
+  return g;
+}
+
 /// @brief The ascent direction of one parameter, as either a matrix product or column sums.
 struct Gradient
 {
@@ -95,6 +110,9 @@ struct Gradient
   float* a = nullptr;
   float* b = nullptr;
   int rows = 0, cols = 0;
+  /// A convolution weight gradient (`a` is the input, `b` the local error) or the per-channel bias one.
+  bool convFilter = false, convBias = false;
+  ConvGeom geom;
 };
 
 /// @brief One parameter handed to an optimizer. `fuse` asks it to add the gradient straight into the
@@ -143,6 +161,15 @@ struct PsiTargetDef
   std::function<void(Builder&, const PsiRule&, int state)> seat;
 };
 
+/// @brief A precision scales a state's error before anything reads it. `error` emits the weighted error
+/// into Error(state); `update` emits the precision's own learning step, and rebuilds the weighted error
+/// when `reweight` is set.
+struct PrecisionDef
+{
+  std::function<void(Builder&, Phase, int state)> error;
+  std::function<void(Builder&, int state, bool reweight)> update;
+};
+
 struct PeriodicDef
 {
   std::function<void(Builder&, const PeriodicSpec&)> lower;
@@ -168,6 +195,7 @@ public:
   void RegisterPsiTarget(const std::string& name, PsiTargetDef def);
   void RegisterPeriodic(const std::string& name, PeriodicDef def);
   void RegisterSettle(const std::string& name, SettleDef def);
+  void RegisterPrecision(const std::string& name, PrecisionDef def);
 
   /// @throws std::invalid_argument naming the unknown kind and the registered ones.
   const OptimizerDef& Optimizer(const std::string& name) const;
@@ -175,6 +203,7 @@ public:
   const PsiTargetDef& PsiTarget(const std::string& name) const;
   const PeriodicDef& Periodic(const std::string& name) const;
   const SettleDef& Settle(const std::string& name) const;
+  const PrecisionDef& Precision(const std::string& name) const;
 
 private:
   Registry();
@@ -183,6 +212,7 @@ private:
   std::map<std::string, PsiTargetDef> psiTargets;
   std::map<std::string, PeriodicDef> periodics;
   std::map<std::string, SettleDef> settles;
+  std::map<std::string, PrecisionDef> precisions;
 };
 
 void RegisterBuiltinRules(Registry& registry);

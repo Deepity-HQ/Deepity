@@ -3,8 +3,10 @@
 Layout (see docs/design/graph-runtime.md, sections 3 and 4):
 
     scalars   {name: float}                     runtime numbers (rates, decay)
-    states    [{name, width, role, act, loss}]  role: input | hidden | terminal; act is the activation
-                                                applied to this state's own prediction
+    states    [{name, width, role, act, loss, precision}]  role: input | hidden | terminal; act is the
+                                                activation applied to this state's own prediction; precision is
+                                                {kind, rate, order} and scales this state's error by a learned
+                                                per-unit weight
     edges     [{kind, src, dst, W, b, residual}]  kind: predict | temporal
     params    {name: shape}
     rules     [weight rules, psi rules]
@@ -19,6 +21,7 @@ from typing import Any
 ACTS = ("linear", "tanh", "relu", "sigmoid")
 OPTS = ("sgd", "adam", "adamw")
 TARGETS = ("hebbian", "chain", "fixed", "alias")
+PRECISIONS = ("diagonal",)
 
 
 def to_json(spec: dict[str, Any]) -> str:
@@ -68,6 +71,8 @@ def validate(spec: dict[str, Any]) -> None:
             raise ValueError(f"state {s['name']}: unknown activation {s['act']!r}")
         if s.get("loss", "mse") not in ("mse", "ce"):
             raise ValueError(f"state {s['name']}: unknown loss {s['loss']!r}")
+        if "precision" in s:
+            _check_precision(spec, s)
     params = spec["params"]
     for e in spec["edges"]:
         if e["kind"] not in ("predict", "temporal"):
@@ -75,6 +80,19 @@ def validate(spec: dict[str, Any]) -> None:
         if e["src"] not in states or e["dst"] not in states:
             raise ValueError(f"edge {e['src']} -> {e['dst']}: unknown state")
         want = [states[e["dst"]]["width"], states[e["src"]]["width"]]
+        if e.get("conv"):
+            c = e["conv"]
+            out_h = (c["in_h"] + 2 * c["pad_h"] - c["k_h"]) // c["stride_h"] + 1
+            out_w = (c["in_w"] + 2 * c["pad_w"] - c["k_w"]) // c["stride_w"] + 1
+            if e["kind"] != "predict":
+                raise ValueError("a convolution edge must be a predict edge")
+            dst_width = c["out_c"] * out_h * out_w
+            if "pool" in states[e["dst"]]:
+                p = states[e["dst"]]["pool"]
+                dst_width = c["out_c"] * ((out_h - p["k_h"]) // p.get("stride_h", p["k_h"]) + 1) * ((out_w - p["k_w"]) // p.get("stride_w", p["k_w"]) + 1)
+            if states[e["src"]]["width"] != c["in_c"] * c["in_h"] * c["in_w"] or states[e["dst"]]["width"] != dst_width:
+                raise ValueError(f"edge {e['src']} -> {e['dst']}: the state widths do not match the convolution")
+            want = [c["out_c"], c["in_c"], c["k_h"], c["k_w"]]
         if list(params[e["W"]]) != want:
             raise ValueError(f"param {e['W']} has shape {params[e['W']]}, the edge needs {want}")
         if e.get("residual") and states[e["src"]]["width"] != states[e["dst"]]["width"]:
@@ -111,6 +129,22 @@ def validate(spec: dict[str, Any]) -> None:
             raise ValueError(f"unknown periodic job {p['kind']!r}")
         if p["every"] < 1:
             raise ValueError("a periodic job needs every >= 1")
+
+
+def _check_precision(spec, state) -> None:
+    p, name = state["precision"], state["name"]
+    if p["kind"] not in PRECISIONS:
+        raise ValueError(f"state {name}: unknown precision kind {p['kind']!r}")
+    if p.get("order", "after_weights") not in ("before_weights", "after_weights"):
+        raise ValueError(f"state {name}: a precision order is before_weights or after_weights")
+    if p["rate"] not in spec["scalars"]:
+        raise ValueError(f"state {name}: the precision rate {p['rate']!r} is not a scalar")
+    if state["role"] == "input":
+        raise ValueError(f"state {name}: the input has no error to weight")
+    if state.get("loss") == "ce":
+        raise ValueError(f"state {name}: a cross-entropy error is not weighted")
+    if spec["settle"].get("ipc") or spec["settle"].get("epc"):
+        raise ValueError(f"state {name}: precision needs the plain settle mode")
 
 
 def _check_feedback(spec, rule, term_, term) -> None:
