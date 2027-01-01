@@ -1,47 +1,20 @@
-"""MNIST with GraphDKPPCN (784-512-10, batch 1000). Usage: python experiments/mnist_dkppcn.py [seed] [epochs] [inference_steps] [cpu|cuda].
-Set OMP_WAIT_POLICY=PASSIVE GOMP_SPINCOUNT=0 first."""
-import numpy as np
+"""MNIST with GraphDKPPCN (784-512-10, batch 1000).
+
+Usage: python examples/mnist_dkppcn.py [seed] [epochs] [inference_steps] [cpu|cuda]
+"""
 import os
+
+os.environ.setdefault("OMP_WAIT_POLICY", "PASSIVE")
+os.environ.setdefault("GOMP_SPINCOUNT", "0")
+
 import sys
-from deepity import GraphDKPPCN
-from deepity.layer import Linear, Sigmoid
 from time import perf_counter
 
+import numpy as np
+from mnist_data import load_mnist
 
-def load_full_mnist():
-    import gzip
-    import urllib.request
-    print("Fetching canonical MNIST dataset (idx-ubyte, matching ngc-learn exactly)...")
-    base_url = "https://storage.googleapis.com/cvdf-datasets/mnist/"
-    files: dict[str, str] = {
-        "x_train": "train-images-idx3-ubyte.gz",
-        "y_train": "train-labels-idx1-ubyte.gz",
-        "x_test": "t10k-images-idx3-ubyte.gz",
-        "y_test": "t10k-labels-idx1-ubyte.gz"
-    }
-    data_dir = "./data"
-    os.makedirs(data_dir, exist_ok=True)
-    paths: dict[str, str] = {}
-    for key, fname in files.items():
-        filepath = os.path.join(data_dir, fname)
-        paths[key] = filepath
-        if not os.path.exists(filepath):
-            print(f"Downloading {fname}...")
-            urllib.request.urlretrieve(base_url + fname, filepath)
-    with gzip.open(paths["x_train"], 'rb') as f:
-        X_train_raw = np.frombuffer(f.read(), np.uint8, offset=16).reshape(-1, 784)
-    with gzip.open(paths["x_test"], 'rb') as f:
-        X_test_raw = np.frombuffer(f.read(), np.uint8, offset=16).reshape(-1, 784)
-    with gzip.open(paths["y_train"], 'rb') as f:
-        y_train_labels = np.frombuffer(f.read(), np.uint8, offset=8)
-    with gzip.open(paths["y_test"], 'rb') as f:
-        y_test_labels = np.frombuffer(f.read(), np.uint8, offset=8)
-    X_train = X_train_raw.astype(np.float32) / 255.0
-    X_test = X_test_raw.astype(np.float32) / 255.0
-    eps = 0.001
-    Y_train = np.full((y_train_labels.shape[0], 10), eps, dtype=np.float32)
-    Y_train[np.arange(y_train_labels.shape[0]), y_train_labels] = 1.0 - eps
-    return X_train, Y_train, X_test, y_test_labels
+from deepity import GraphDKPPCN
+from deepity.layer import Linear, Sigmoid
 
 
 def main() -> None:
@@ -50,7 +23,7 @@ def main() -> None:
     INFERENCE_STEPS = int(sys.argv[3]) if len(sys.argv) > 3 else 2
     DEVICE = sys.argv[4] if len(sys.argv) > 4 else "cpu"
 
-    X_train, Y_train, X_test, y_test_labels = load_full_mnist()
+    X_train, Y_train, X_test, y_test_labels = load_mnist()
 
     BATCH_SIZE = 1000
     LR = 0.00373

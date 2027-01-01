@@ -38,7 +38,7 @@ body:
       label: Area
       multiple: true
       options:
-        - Core C++ library (layers/networks)
+        - Core C++ library (graph runtime/backends)
         - Python bindings (deepity)
         - Build system (CMake / build.py)
         - CUDA backend

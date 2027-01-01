@@ -12,6 +12,17 @@ earlier history.
 
 ## [Unreleased]
 
+### Changed
+
+- Every network is now a `Graph` compiled to a `GraphModel`. The `Graph*PCN` classes (`GraphFullPCN`, `GraphSimplePCN`, `GraphSequentialPCN`, `GraphDKPPCN`, `GraphGaussSeidelPCN`, `GraphConvolutionalPCN`, `GraphSimpleConvolutionalPCN`) take the same layer lists and `configure()` calls. Saved models load with `GraphNetwork.load(path, batch_size, device)`.
+- The build no longer needs oneDNN or CUTLASS.
+
+### Removed
+
+- The hard-coded C++ layers and networks, their bindings, and the Python wrappers (`FullPCN`, `SimplePCN`, `SequentialPCN`, `DKPPCN`, `GaussSeidelPCN`, `ConvolutionalPCN`, `SimpleConvolutionalPCN`).
+- `deepity.load`, `deepity.resume`, `deepity.export_onnx`, class-level `save`/`save_checkpoint`, DLPack interop for the old classes, bidirectional PC, `fit_iavg` and `set_mu_cache_threshold`.
+- Unused backend methods (batched and grouped GEMM, the fused forward and state-update paths, the precision-weighted error functions), the Attention layers, the C++ benchmarks and profile tests, and the vendored `stb_image.h`.
+
 ## [0.1.0b1] - 2026-12-19
 
 First beta. No library code changed since 0.1.0a9; this release adds the GPU checks that were the last open gaps, and the beta classifier.

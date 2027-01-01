@@ -17,18 +17,18 @@ import numpy as np
 import deepity as dy
 
 net = dy.GraphFullPCN(
-    dy.Linear(2, 32), dy.ReLU(),
-    dy.Linear(32, 1),
+    dy.Linear(2, 16), dy.TanH(),
+    dy.Linear(16, 1),
     batch_size=4,
-).configure(learning_rate=1e-3)
+).configure(learning_rate=0.1, inference_rate=0.1, feedback_rate=0.1, lmbda=0.0, seed=0)
 
 X = np.array([[0, 0], [0, 1], [1, 0], [1, 1]], dtype=np.float32)
 Y = np.array([[0], [1], [1], [0]], dtype=np.float32)
 
-for _ in range(1500):
-    net.train_step(X, Y, inference_steps=150)
+for _ in range(3000):
+    net.train_step(X, Y, inference_steps=20)
 
-print(net.predict(X, inference_steps=150))
+print(net.predict(X))
 ```
 
 @section py_networks Networks

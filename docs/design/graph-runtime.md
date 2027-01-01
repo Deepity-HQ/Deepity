@@ -1,6 +1,6 @@
 # Design: a graph-and-rules runtime for Deepity
 
-Status: proposal, no code. Written 2026-12-23.
+Status: implemented. Written 2026-12-23 as a proposal; the runtime it describes now exists (see `docs/graph-model.md`). The hard-coded classes it names (`FullPCN`, `DKPPCN`, `SimplePCN` and the rest) have since been removed, so read them as history.
 
 ## 1. Why this document exists
 

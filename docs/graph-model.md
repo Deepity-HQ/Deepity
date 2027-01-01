@@ -59,68 +59,56 @@ Set `OMP_WAIT_POLICY=PASSIVE GOMP_SPINCOUNT=0` before running on CPU, or it is v
 
 ## The layer-list constructor
 
-`deepity.GraphFullPCN` takes the same layer list as `FullPCN` and builds a `Graph` from it:
+The `Graph*PCN` classes take a list of layers and build a `Graph` from it. `GraphFullPCN` is the general one:
 
 ```python
 net = dp.GraphFullPCN(dp.Linear(2, 16), dp.TanH(), dp.Linear(16, 1), batch_size=4)
-net.configure(learning_rate=0.1, feedback_rate=1e-2, lmbda=0.0)
-net.fit(X, Y, epochs=30, inference_steps=20)
+net.configure(learning_rate=0.1, feedback_rate=0.1, lmbda=0.0)
+net.fit(X, Y, epochs=3000, inference_steps=20)
 net.predict(X)
 ```
 
-It supports muPC scaling, residual connections, iPC, ePC, momentum, cross-entropy, weight centering,
-SGD/Adam/AdamW, `feedback_through_optimizer` and CUDA. Bidirectional PC raises `NotImplementedError`.
-`train_step` returns the energy of the final beliefs under the updated weights (see `g.track_energy()`), or
-None when `configure(energy=False)` or the output is cross-entropy or ePC is on. Reading it waits for the step to
-finish, so turn it off to keep a GPU run asynchronous.
+It uses direct feedback and supports muPC scaling, residual connections, iPC, ePC, momentum, cross-entropy, weight
+centering, SGD/Adam/AdamW, `feedback_through_optimizer` and CUDA. `train_step` returns the energy of the final
+beliefs under the updated weights (see `g.track_energy()`), or None when `configure(energy=False)` or the output
+is cross-entropy or ePC is on. Reading it waits for the step to finish, so turn it off to keep a GPU run
+asynchronous.
 
-`deepity.GraphSimplePCN` does the same for `SimplePCN`: plain Gaussian energy, no feedback weights, and
-`train_step(X, Y, steps)`. A layer predicts the next as `W act(z) + b`, so an `Activation` after a `Linear`
-applies to that layer's output belief, and the last layer is linear (an `Activation` after the last `Linear`
-raises). Hidden beliefs start at zero and the weights learn from the last settling step, as in `SimplePCN`.
-`predict` is one forward pass: the fixed point that `SimplePCN.predict` approaches as `steps` grows. It takes
-`use_mu_pc_scaling`, `use_momentum`, `center_weights`, `use_cross_entropy` and the SGD/Adam/AdamW optimizers.
-`set_mu_cache_threshold` and `fit_iavg` are not available.
+The other classes share that constructor and `configure()` call:
 
-`deepity.GraphSequentialPCN` does the same for `SequentialPCN`: every hidden state learns a per-unit error
-precision (`precision_rate`), the weights learn from the last settling step, and `train_step(X, Y, steps)`
-starts hidden beliefs at zero. `configure(projection=True)` starts them at the forward prediction and updates
-the precisions first, which is `SequentialPCN.train_step_with_projection`; a network trains one way or the
-other. `predict` is one forward pass. A precision that keeps learning can diverge on small problems such as
-XOR, exactly as it does in `SequentialPCN`; `precision_rate=0.0` holds it at 1. `fit_iavg` is not available.
+- `GraphSimplePCN`: plain Gaussian energy, no feedback weights, and `train_step(X, Y, steps)`. A layer predicts
+  the next as `W act(z) + b`, so an `Activation` after a `Linear` applies to that layer's output belief, and the
+  last layer is linear (an `Activation` after the last `Linear` raises). Hidden beliefs start at zero and the
+  weights learn from the last settling step. `predict` is one forward pass, the fixed point that settling
+  approaches as `steps` grows. It takes `use_mu_pc_scaling`, `use_momentum`, `center_weights`,
+  `use_cross_entropy` and the SGD/Adam/AdamW optimizers.
+- `GraphSequentialPCN`: every hidden state learns a per-unit error precision (`precision_rate`), the weights
+  learn from the last settling step, and hidden beliefs start at zero. `configure(projection=True)` starts them
+  at the forward prediction and updates the precisions first. A precision that keeps learning can diverge on
+  small problems such as XOR; `precision_rate=0.0` holds it at 1.
+- `GraphDKPPCN`: a feedback step runs before each settling loop (`g.feedback(..., before_settle=True)`), with
+  `psi_rule="kp"` or `"dfp"`, a separate `psi_optimizer` and `psi_decay`. The batch size defaults to 64. The
+  feedback matrices have no weight decay unless `g.feedback(decay=...)` sets one.
+- `GraphGaussSeidelPCN`: every edge below the output sends its error back through a fixed random matrix instead
+  of `W^T` (`g.connect(..., random_feedback=True)`), and the weights learn from errors recomputed after the last
+  belief update (`g.update_from_fresh_errors()`). The graph runs `steps - 1` belief updates from a zero start,
+  because the first update has no error yet. `configure(projection=True)` starts at the forward prediction.
+- `GraphConvolutionalPCN(*layers, input_shape=(c, h, w), batch_size=...)`: a stack of `Convolution` and
+  `Activation` layers whose last convolution is the output, with square or rectangular kernels. With
+  `precision_rate > 0` every hidden state learns a per-unit error precision after each step, from errors
+  recomputed with the new weights. `projection=True` starts at the forward prediction. Weight centering works
+  on convolution weights, row per output channel.
+- `GraphSimpleConvolutionalPCN`: the same without precision, with the SGD, Adam and AdamW optimizers.
 
-`deepity.GraphDKPPCN` does the same for `DKPPCN`: a feedback step runs before each settling loop
-(`g.feedback(..., before_settle=True)`), with `psi_rule="kp"` or `"dfp"`, a separate `psi_optimizer` and
-`psi_decay`. The batch size defaults to 64 as in `DKPPCN`, and `predict` is one forward pass.
-The feedback matrices have no weight decay unless `g.feedback(decay=...)` sets one.
-
-`deepity.GraphGaussSeidelPCN` does the same for `GaussSeidelPCN`: every edge below the output sends its error
-back through a fixed random matrix instead of `W^T` (`g.connect(..., random_feedback=True)`), and the weights
-learn from errors recomputed after the last belief update (`g.update_from_fresh_errors()`). The graph runs
-`steps - 1` belief updates from a zero start, which is what `steps` Gauss-Seidel steps do, because the first
-update has no error yet. `configure(projection=True)` starts at the forward prediction instead. `predict` is one
-forward pass, and `train_step` returns the energy.
-
-`deepity.GraphConvolutionalPCN(*layers, input_shape=(c, h, w), batch_size=...)` does the same for
-`ConvolutionalPCN`: a stack of `Convolution` and `Activation` layers whose last convolution is the output, with
-square or rectangular kernels. With `precision_rate > 0` every hidden state learns a per-unit error precision
-after each step, from errors recomputed with the new weights (`train_step` then `update_precision()`; the graph
-precision order is `after_refresh`). `projection=True` starts at the forward prediction. Weight centering works on
-convolution weights, row per output channel. `predict` is one forward pass, which is what
-`predict_with_projection` returns.
-
-`deepity.GraphSimpleConvolutionalPCN` is the same without precision and with the SGD, Adam and AdamW
-optimizers, for `SimpleConvolutionalPCN`.
+`predict` is one forward pass in every class.
 
 ### Energy
 
 `g.track_energy()` (on by default in the layer-list classes) adds ops that sum `0.5 * sum((z - mu)^2)` over every
 state but the input into a device scalar at the end of each training step. A state with a precision adds
 `0.5 * sum(p * raw^2) - 0.5 * batch * sum(log p)`. `model.energy()` or `GraphModel.energy()` reads it. It is
-measured on the final beliefs under the updated weights and costs one extra forward pass per step. It matches
-`GaussSeidelPCN`, `FullPCN` without a feedback step and `SequentialPCN.train_step_with_projection` to 1e-4 relative
-or better. `SimplePCN` measures before its last belief update, and `DKPPCN` sums over the settling steps, so those
-differ; the convolutional nets differ by a few percent. A cross-entropy output and ePC have no readout yet.
+measured on the final beliefs under the updated weights and costs one extra forward pass per step. A
+cross-entropy output and ePC have no readout yet.
 
 ## Learning rules the objects do not cover yet
 

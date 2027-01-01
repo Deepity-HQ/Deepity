@@ -8,7 +8,7 @@
 
 [Website & Documentation](https://deepity.dev) • [PyPI](https://pypi.org/project/pydeepity/) • [Quick Start](#quick-start) • [Benchmarks](#performance--benchmarks) • [Contributing](#contributing)
 
-> **At a glance:** Deepity's `SimplePCN` reaches **98.21%** MNIST test accuracy in **487.5s** on a laptop CPU, faster than the two established predictive-coding libraries, jpc (JAX) and ngc-learn, at matching or better accuracy on an identical setup. On GPU, `DKPPCN`'s batched training path scales with network depth far better than hand-rolled backpropagation: by 2048 layers, backprop runs 2 to 5x slower at matched width and batch size. Details, and where Deepity does _not_ win, are in [Performance & Benchmarks](#performance--benchmarks).
+> **At a glance:** Deepity's `GraphSimplePCN` (measured before the graph rework as `SimplePCN`) reaches **98.21%** MNIST test accuracy in **487.5s** on a laptop CPU, faster than the two established predictive-coding libraries, jpc (JAX) and ngc-learn, at matching or better accuracy on an identical setup. On GPU, `DKPPCN`'s batched training path scales with network depth far better than hand-rolled backpropagation: by 2048 layers, backprop runs 2 to 5x slower at matched width and batch size. Details, and where Deepity does _not_ win, are in [Performance & Benchmarks](#performance--benchmarks).
 
 ---
 
@@ -141,7 +141,7 @@ Run `train_step` in a loop over your data and the energy should fall as the netw
 
 ### 3. Next steps
 
-- **A full training script:** the MNIST example scripts are being ported to the graph classes. Until then, `experiments/benchmark_jpc_mnist.py` shows the MNIST setup used in the benchmarks below.
+- **Full training scripts:** `examples/xor.py` is the smallest end-to-end run, and `examples/mnist.py` and `examples/mnist_dkppcn.py` train on MNIST.
 - **Using C++ directly:** start with `include/deepity/graph/GraphModel.h`. Every Python network compiles to a `GraphModel`.
 
 ---
@@ -167,7 +167,7 @@ Development and testing for the CUDA backend happens on the Ohio Supercomputer C
 
 MNIST is a standard dataset of handwritten digits (0–9); the task is to classify each image.
 
-_The Deepity and PyTorch columns were measured on the pre-graph `SimplePCN` and the scripts that ran them, which no longer ship. They are being re-measured on the graph classes. The jpc scripts are in `experiments/`._
+_The Deepity and PyTorch columns were measured on the pre-graph `SimplePCN` and scripts that no longer ship. `examples/mnist.py` runs the same task on the graph classes and is being re-measured; the jpc scripts are in `experiments/`._
 
 The network is 784&rarr;512&rarr;512&rarr;10 (sigmoid), with T=20 settling steps/batch, batch size 250, 100 epochs, and AdamW lr=0.00373 with 0.94/epoch decay, identical across the first two columns so the comparison is apples-to-apples.
 
@@ -175,7 +175,7 @@ The network is 784&rarr;512&rarr;512&rarr;10 (sigmoid), with T=20 settling steps
 | ---------------------- | ------------------------------------------------------- | -------------------------------------------- | ------------------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------------- | ---------------------------------------------- | --------------------------------------------------- |
 | Test / dev accuracy    | **98.21%**                                              | 98.08%                                       | 97.55%                                            | 94.76%                                                 | 98% (best dev)                                                                        | 97.51%                                         | 97.70%                                              |
 | Wall-clock, 100 epochs | 487.5s                                                  | **66.8s**                                    | 531.4s                                            | 676.1s                                                 | 1707.7s                                                                               | 627.8s                                         | 61.9s                                               |
-| Command                |  (script removed)                                       |  (script removed)                            | `python experiments/benchmark_jpc_mnist.py 7 100` | `python experiments/benchmark_jpc_mnist_cuda.py 7 100` | [ngc-museum](https://github.com/NACLab/ngc-museum)'s `pc_discrim` exhibit, unmodified |  (script removed)                              |  (script removed)                                   |
+| Command                | `python examples/mnist.py 7 100 20 cpu`                 | `python examples/mnist.py 7 100 20 cuda`     | `python experiments/benchmark_jpc_mnist.py 7 100` | `python experiments/benchmark_jpc_mnist_cuda.py 7 100` | [ngc-museum](https://github.com/NACLab/ngc-museum)'s `pc_discrim` exhibit, unmodified | (script removed)                               | (script removed)                                    |
 
 - **Deepity vs. jpc** is the closest comparison: both are predictive-coding implementations on the same architecture, settling-step count, batch size, epoch count and optimizer schedule. jpc is built on JAX/XLA; Deepity is hand-tuned C++. Deepity trains faster at matching accuracy.
 - **Deepity vs. ngc-learn:** identical architecture, settling-step count, batch size, epoch count, forward-projection init and optimizer schedule, run as two independent predictive-coding implementations on the same machine. Deepity reaches equal-or-better accuracy in less time.
@@ -183,7 +183,7 @@ The network is 784&rarr;512&rarr;512&rarr;10 (sigmoid), with T=20 settling steps
 - **jpc gets SLOWER on GPU, not faster** (531.4s on CPU vs 676.1s on GPU) -- the one case here where CUDA actively hurts. Two compounding reasons: (1) XLA's GEMM-fusion autotuner compiles and benchmarks 325 candidate kernel configs against the GPU once per process, a ~95s fixed cost absorbed entirely by epoch 1 (100.6s vs a steady-state ~5.8s/epoch after); (2) even past that warmup, steady-state throughput is _still_ slightly slower on GPU (~5.8s/epoch) than CPU (~5.3s/epoch) for this network -- an A100 is wildly overprovisioned for a 784-512-512-10, batch-250 MLP, so per-operation kernel-launch/dispatch overhead dominates over actual compute. This hits jpc especially hard because `jpc.make_pc_step`'s settling loop is a `diffrax`-integrated ODE solve over 20 sequential steps per batch -- many small, serialized kernel launches, exactly the pattern GPU dispatch overhead punishes, unlike Deepity's hand-written CUDA kernels or PyTorch's single-pass backprop (neither pays a 20-step-per-batch launch tax), which is why those two sped up on GPU while jpc didn't.
 - **The PyTorch columns are a reference point, not a PC run.** It's single-pass backprop (one forward and one backward pass per batch) against the same targets via MSE loss. It does one pass per batch where PC does T=20 settling passes, so it isn't directly comparable to the PC columns.
 
-**The faster option:** `DKPPCN` (784&rarr;512&rarr;10, batch size 1000, only 2 inference steps/batch instead of 20) reached 95.97% in 49.6s on the same CPU (pre-graph class, script removed). That's a different point on the speed/accuracy trade-off curve.
+**The faster option:** `DKPPCN` (784&rarr;512&rarr;10, batch size 1000, only 2 inference steps/batch instead of 20) reached 95.97% in 49.6s on the same CPU with the pre-graph class (`python examples/mnist_dkppcn.py 7 50 2 cpu` runs it on `GraphDKPPCN`). That's a different point on the speed/accuracy trade-off curve.
 
 ### Depth scaling: DKP-PC vs. backpropagation (GPU)
 
@@ -201,7 +201,7 @@ This is a timing benchmark on matched network shapes, not an accuracy comparison
 
 **What this measures:** GFLOPS is billions of floating-point operations per second, a standard measure of how efficiently code uses the processor. Higher means more of the hardware's raw compute is doing useful work.
 
-A Google Benchmark run measures sustained GFLOPS for a full PC train step (`SimplePCN`, 784-512-256-64-10, batch 256, T=20).
+A Google Benchmark run (the benchmark source has since been removed) measured sustained GFLOPS for a full PC train step (pre-graph `SimplePCN`, 784-512-256-64-10, batch 256, T=20).
 
 **How the FLOPs are counted:** for a layer transitioning $\text{size} \to \text{nextSize}$ at a given $\text{batchSize}$, each settling step runs two matrix multiplications (GEMMs) of matched cost, the forward prediction GEMM and the feedback GEMM, each costing $2 \cdot \text{batchSize} \cdot \text{size} \cdot \text{nextSize}$ FLOPs (one multiply plus one add per multiply-accumulate, the standard convention). `UpdateWeights()` runs a third, equally sized GEMM once per _train step_ (not once per settling step) for the weight gradient. Summed over every weighted layer transition:
 
@@ -251,7 +251,7 @@ Memory mapping loads about 1.7x faster than stock safetensors. Verifying the BLA
 
 **What this measures:** activation functions (tanh, sigmoid, ReLU, GELU) are applied to every value in every layer at every settling step, so their speed matters. Deepity uses hand-written SIMD kernels, which process many values per CPU instruction, instead of plain one-value-at-a-time loops.
 
-A Google Benchmark run compares Deepity's SIMD kernels (hand-written AVX2/AVX-512/SSE intrinsics calling SLEEF for the transcendental ones; see `include/deepity/utils/activations/`) against naive `std::tanh`/`std::exp`-based scalar loops at matched input sizes:
+A Google Benchmark run (source since removed) compared Deepity's SIMD kernels (hand-written AVX2/AVX-512/SSE intrinsics calling SLEEF for the transcendental ones; see `include/deepity/utils/activations/`) against naive `std::tanh`/`std::exp`-based scalar loops at matched input sizes:
 
 Throughput in millions of elements/second; speedup = Deepity ÷ naive:
 

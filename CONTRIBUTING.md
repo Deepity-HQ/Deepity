@@ -11,7 +11,7 @@ you hit a build error that looks like it should be obvious, check here first.
 - For anything beyond a small fix (typo, obvious bug, doc correction), open an
   issue first describing what you want to change and why. This avoids
   duplicate work and lets us flag design concerns, especially around
-  performance-sensitive code (SIMD kernels, `MemoryArena`, layer update
+  performance-sensitive code (SIMD kernels, `MemoryArena`, graph op
   ordering), before you've sunk time into an implementation.
 - Check [`README.md`](README.md) first. If what you want to build is already
   listed there, say so in your issue; it may already be in progress or have
@@ -280,21 +280,15 @@ the compute kernels:
   summation order, and this codebase's dynamics have shown real sensitivity
   to sub-ULP differences compounding over many iterations.
 
-- **`net.Compile()` must be called after all `AddLayer()` calls and before
-  `RandomizeWeights()`.** Each layer otherwise runs on its own small,
-  independently-sized `localArena`, and `MemoryArena::AllocateFloats()`
-  rounds every individual allocation up to a 64-byte boundary, meaning many
-  small buffers can collectively need more real memory than the unpadded sum
-  of `GetRequiredFloats()` implies, if that sum isn't itself computed with
-  the same rounding. Always call `Compile()` once, after the full layer list
-  is known.
+- **Buffer sizes come from one arena, and every allocation is rounded up.**
+  `MemoryArena::AllocateFloats()` pads each allocation to a 64-byte
+  boundary, so many small buffers can need more real memory than the
+  unpadded sum of their sizes. Any code that precomputes a total must apply
+  the same rounding, and a model must size its arena once, after the full
+  graph is known.
 
-- **A layer's own `sigma_prime`/`p`/`log_p` buffers should only ever be
-  written by that layer's own methods.** Several past bugs in this codebase
-  involved one layer reading or writing a _neighboring_ layer's buffer under
-  a mistaken assumption about ordering or ownership. If you're adding new
-  cross-layer logic, be explicit about which layer's `UpdateState()`/
-  `CalculateState()` is guaranteed to have already run in the same sweep
-  (the network's per-layer loops are front-to-back, meaning `layerBelow`'s
-  update always happens before the current layer's in the same call),
-  don't assume the opposite direction without checking.
+- **Each op writes only the buffers it declares.** Past bugs came from one
+  step reading or writing a neighboring state's buffer under a mistaken
+  assumption about ordering. When adding an op or a rule, state which
+  buffers it reads and writes, and check the order it runs in within a
+  settling step rather than assuming it.
