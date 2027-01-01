@@ -226,111 +226,7 @@ void CPUBackendT<T, AccumT>::MatMul(bool transA, bool transB, int M, int N, int 
   }
 }
 
-template <typename T, typename AccumT>
-void CPUBackendT<T, AccumT>::MatMulAccum(bool transA, bool transB, int M, int N, int K,
-                                         AccumT alpha, const T* A, int lda, const T* B, int ldb,
-                                         AccumT beta, AccumT* C, int ldc) noexcept
-{
-  if constexpr (std::is_same_v<T, float> && std::is_same_v<AccumT, float>)
-  {
-    cblas_sgemm(CblasRowMajor, transA ? CblasTrans : CblasNoTrans,
-                transB ? CblasTrans : CblasNoTrans, M, N, K, alpha, A, lda, B, ldb, beta, C, ldc);
-  }
-  else if constexpr (std::is_same_v<T, double> && std::is_same_v<AccumT, double>)
-  {
-    cblas_dgemm(CblasRowMajor, transA ? CblasTrans : CblasNoTrans,
-                transB ? CblasTrans : CblasNoTrans, M, N, K, alpha, A, lda, B, ldb, beta, C, ldc);
-  }
-  else if constexpr (std::is_same_v<T, hwy::float16_t> && std::is_same_v<AccumT, float>)
-  {
-    // C is already AccumT=float, so unlike MatMul() above there's no
-    // encode-back step: only A and B need decoding.
-    size_t rowsA = static_cast<size_t>(transA ? K : M);
-    size_t rowsB = static_cast<size_t>(transB ? N : K);
-    std::vector<float> Af(rowsA * lda), Bf(rowsB * ldb);
-    DecodeF16Rows(A, Af.data(), Af.size());
-    DecodeF16Rows(B, Bf.data(), Bf.size());
-    cblas_sgemm(CblasRowMajor, transA ? CblasTrans : CblasNoTrans,
-                transB ? CblasTrans : CblasNoTrans, M, N, K, alpha, Af.data(), lda, Bf.data(),
-                ldb, beta, C, ldc);
-  }
-  else
-  {
-    // No decode/encode round trip here (unlike MatMul() above): C is
-    // already AccumT*, so the product accumulates directly at full
-    // AccumT precision with no intermediate rounding to T at all --
-    // exactly the point of this method existing separately from
-    // MatMul(), see this method's own declaration doc comment.
-    for (int i = 0; i < M; ++i)
-    {
-      for (int j = 0; j < N; ++j)
-      {
-        AccumT acc(0);
-        for (int k = 0; k < K; ++k)
-        {
-          AccumT a = transA ? hwy::ConvertScalarTo<AccumT>(A[k * lda + i]) : hwy::ConvertScalarTo<AccumT>(A[i * lda + k]);
-          AccumT b = transB ? hwy::ConvertScalarTo<AccumT>(B[j * ldb + k]) : hwy::ConvertScalarTo<AccumT>(B[k * ldb + j]);
-          acc += a * b;
-        }
-        AccumT& c = C[i * ldc + j];
-        c = alpha * acc + beta * c;
-      }
-    }
-  }
-}
 
-template <typename T, typename AccumT>
-void CPUBackendT<T, AccumT>::MatMulAccumMixed(bool transA, bool transB, int M, int N, int K,
-                                              AccumT alpha, const AccumT* A, int lda, const T* B,
-                                              int ldb, AccumT beta, AccumT* C, int ldc) noexcept
-{
-  if constexpr (std::is_same_v<T, float> && std::is_same_v<AccumT, float>)
-  {
-    // Bit-exact with MatMul()'s own float/float path: A, B, and C are
-    // all float* here too (AccumT==T==float).
-    cblas_sgemm(CblasRowMajor, transA ? CblasTrans : CblasNoTrans,
-                transB ? CblasTrans : CblasNoTrans, M, N, K, alpha, A, lda, B, ldb, beta, C, ldc);
-    return;
-  }
-  else if constexpr (std::is_same_v<T, double> && std::is_same_v<AccumT, double>)
-  {
-    cblas_dgemm(CblasRowMajor, transA ? CblasTrans : CblasNoTrans,
-                transB ? CblasTrans : CblasNoTrans, M, N, K, alpha, A, lda, B, ldb, beta, C, ldc);
-    return;
-  }
-
-  if constexpr (std::is_same_v<T, hwy::float16_t> && std::is_same_v<AccumT, float>)
-  {
-    // A and C are already AccumT=float; only B (the stored T-typed
-    // parameter W) needs the decode-to-scratch/sgemm round trip.
-    size_t rowsB = static_cast<size_t>(transB ? N : K);
-    std::vector<float> Bf(rowsB * ldb);
-    DecodeF16Rows(B, Bf.data(), Bf.size());
-    cblas_sgemm(CblasRowMajor, transA ? CblasTrans : CblasNoTrans,
-                transB ? CblasTrans : CblasNoTrans, M, N, K, alpha, A, lda, Bf.data(), ldb, beta,
-                C, ldc);
-    return;
-  }
-
-  // A is already AccumT (a settling/gradient scratch, see this method's
-  // own doc comment) -- only B, the real stored T-typed parameter (W),
-  // needs decoding, for every other (T, AccumT) pair.
-  for (int i = 0; i < M; ++i)
-  {
-    for (int j = 0; j < N; ++j)
-    {
-      AccumT acc(0);
-      for (int k = 0; k < K; ++k)
-      {
-        AccumT a = transA ? A[k * lda + i] : A[i * lda + k];
-        AccumT b = transB ? hwy::ConvertScalarTo<AccumT>(B[j * ldb + k]) : hwy::ConvertScalarTo<AccumT>(B[k * ldb + j]);
-        acc += a * b;
-      }
-      AccumT& c = C[i * ldc + j];
-      c = alpha * acc + beta * c;
-    }
-  }
-}
 
 template <typename T, typename AccumT>
 void CPUBackendT<T, AccumT>::SumRowsAccum(AccumT* dst, const T* src, size_t batchSize,
@@ -362,7 +258,7 @@ void CPUBackendT<T, AccumT>::SumRows(T* dst, const T* src, size_t batchSize,
 {
   memset(dst, 0, width * sizeof(T));
 
-  // Bit-exactness against the non-templated CPUBackend for T=float
+  // Bit-exactness across backends for T=float
   // requires reusing cblas_saxpy itself, not a mathematically-equivalent
   // hand-rolled accumulation loop: BLAS's internal summation order
   // (e.g. SIMD-lane-parallel partial sums, then a horizontal reduce)
@@ -386,20 +282,10 @@ void CPUBackendT<T, AccumT>::SumRows(T* dst, const T* src, size_t batchSize,
   }
 }
 
-template <typename T, typename AccumT>
-AccumT CPUBackendT<T, AccumT>::Sum(const T* buf, size_t n) noexcept
-{
-  AccumT total(0);
-#pragma omp parallel for schedule(static) reduction(+ : total) if (n > 4096 && !omp_in_parallel())
-  for (size_t i = 0; i < n; ++i)
-    total += hwy::ConvertScalarTo<AccumT>(buf[i]);
-  return total;
-}
 
 // Scale/AxpyInto/AddBiasBroadcast dispatch to cblas_s/dscal/saxpy for
-// T=float/double, matching the non-templated CPUBackend exactly, rather
-// than a mathematically-equivalent hand-rolled loop -- see SumRows'
-// own comment above on why that distinction matters for bit-exactness.
+// T=float/double rather than a hand-rolled loop: see SumRows' own comment above
+// on why that matters for bit-exactness.
 template <typename T, typename AccumT>
 void CPUBackendT<T, AccumT>::Scale(T* buf, size_t n, AccumT alpha) noexcept
 {
@@ -436,42 +322,7 @@ void CPUBackendT<T, AccumT>::AxpyInto(T* y, const T* x, size_t n, AccumT alpha) 
   }
 }
 
-template <typename T, typename AccumT>
-void CPUBackendT<T, AccumT>::AxpyIntoAccum(AccumT* y, const T* x, size_t n, AccumT alpha) noexcept
-{
-  if constexpr (std::is_same_v<T, float> && std::is_same_v<AccumT, float>)
-  {
-    cblas_saxpy((int)n, alpha, x, 1, y, 1);
-    return;
-  }
-  else if constexpr (std::is_same_v<T, double> && std::is_same_v<AccumT, double>)
-  {
-    cblas_daxpy((int)n, alpha, x, 1, y, 1);
-    return;
-  }
 
-  for (size_t i = 0; i < n; ++i)
-    y[i] += alpha * hwy::ConvertScalarTo<AccumT>(x[i]);
-}
-
-template <typename T, typename AccumT>
-void CPUBackendT<T, AccumT>::AxpyIntoFromAccum(T* y, const AccumT* x, size_t n,
-                                               AccumT alpha) noexcept
-{
-  if constexpr (std::is_same_v<T, float> && std::is_same_v<AccumT, float>)
-  {
-    cblas_saxpy((int)n, alpha, x, 1, y, 1);
-    return;
-  }
-  else if constexpr (std::is_same_v<T, double> && std::is_same_v<AccumT, double>)
-  {
-    cblas_daxpy((int)n, alpha, x, 1, y, 1);
-    return;
-  }
-
-  for (size_t i = 0; i < n; ++i)
-    y[i] = hwy::ConvertScalarTo<T>(hwy::ConvertScalarTo<AccumT>(y[i]) + alpha * x[i]);
-}
 
 template <typename T, typename AccumT>
 void CPUBackendT<T, AccumT>::AddBiasBroadcast(T* buf, const T* bias, size_t batchSize,
@@ -545,25 +396,6 @@ void CPUBackendT<T, AccumT>::ActivationInto(ActivationType type, T* dst, const T
   }
 }
 
-template <typename T, typename AccumT>
-void CPUBackendT<T, AccumT>::ActivationDerivative(ActivationType type, T* buf, size_t n,
-                                                  bool activated) noexcept
-{
-  if constexpr (std::is_same_v<T, float> && std::is_same_v<AccumT, float>)
-  {
-    To_dFn(type)(buf, n, activated);
-  }
-  else
-  {
-    // Matches To_dFn's own contract: `activated` selects the
-    // closed-form-from-activated-value path where one exists. Same
-    // decode/compute/encode-via-AccumT wrap as Activation() above.
-    for (size_t i = 0; i < n; ++i)
-      buf[i] = activated
-                   ? hwy::ConvertScalarTo<T>(ActivationDerivativeFromActivatedScalar(type, hwy::ConvertScalarTo<AccumT>(buf[i])))
-                   : hwy::ConvertScalarTo<T>(ActivationDerivativeScalarT<AccumT>(type, hwy::ConvertScalarTo<AccumT>(buf[i])));
-  }
-}
 
 template <typename T, typename AccumT>
 void CPUBackendT<T, AccumT>::ActivationDerivativeInto(ActivationType type, T* dst, const T* src,
@@ -671,20 +503,6 @@ void CPUBackendT<T, AccumT>::TryMultiplyActivationDerivativeFromActivated(
   }
 }
 
-template <typename T, typename AccumT>
-AccumT CPUBackendT<T, AccumT>::ComputeErrorAndEnergy(T* RESTRICT e, const T* RESTRICT z,
-                                                     const T* RESTRICT mu, size_t n) noexcept
-{
-  AccumT energy(0);
-#pragma omp parallel for reduction(+ : energy) schedule(static) if (n > 100000 && !omp_in_parallel())
-  for (size_t i = 0; i < n; ++i)
-  {
-    AccumT err = hwy::ConvertScalarTo<AccumT>(z[i]) - hwy::ConvertScalarTo<AccumT>(mu[i]);
-    e[i] = hwy::ConvertScalarTo<T>(err);
-    energy += err * err;
-  }
-  return hwy::ConvertScalarTo<AccumT>(0.5) * energy;
-}
 
 template <typename T, typename AccumT>
 void CPUBackendT<T, AccumT>::ComputeError(T* RESTRICT e, const T* RESTRICT z, const T* RESTRICT mu,
@@ -695,47 +513,6 @@ void CPUBackendT<T, AccumT>::ComputeError(T* RESTRICT e, const T* RESTRICT z, co
     e[i] = hwy::ConvertScalarTo<T>(hwy::ConvertScalarTo<AccumT>(z[i]) - hwy::ConvertScalarTo<AccumT>(mu[i]));
 }
 
-template <typename T, typename AccumT>
-AccumT CPUBackendT<T, AccumT>::ComputeSoftmaxCrossEntropyErrorAndEnergy(
-    T* e, const T* z, const T* mu, size_t batchSize, size_t nextSize,
-    AccumT* /*rowEnergies, unused on CPU*/) noexcept
-{
-  AccumT energy(0);
-  const AccumT eps(1e-8);
-
-#pragma omp parallel for reduction(+ : energy)                                                     \
-    schedule(static) if (batchSize > 8 && !omp_in_parallel())
-  for (size_t b = 0; b < batchSize; ++b)
-  {
-    size_t base = b * nextSize;
-
-    AccumT max_val = hwy::ConvertScalarTo<AccumT>(mu[base]);
-    for (size_t j = 1; j < nextSize; ++j)
-      max_val = std::max(max_val, hwy::ConvertScalarTo<AccumT>(mu[base + j]));
-
-    AccumT sum_exp(0);
-    for (size_t j = 0; j < nextSize; ++j)
-    {
-      AccumT ex = std::exp(hwy::ConvertScalarTo<AccumT>(mu[base + j]) - max_val);
-      e[base + j] = hwy::ConvertScalarTo<T>(ex); // e temporarily holds unnormalized exp
-      sum_exp += ex;
-    }
-
-    AccumT row_energy(0);
-    for (size_t j = 0; j < nextSize; ++j)
-    {
-      AccumT prob = hwy::ConvertScalarTo<AccumT>(e[base + j]) / sum_exp;
-      e[base + j] = hwy::ConvertScalarTo<T>(prob); // e now holds probs
-      row_energy -= hwy::ConvertScalarTo<AccumT>(z[base + j]) * std::log(prob + eps);
-    }
-    energy += row_energy;
-
-    for (size_t j = 0; j < nextSize; ++j)
-      e[base + j] = hwy::ConvertScalarTo<T>(hwy::ConvertScalarTo<AccumT>(z[base + j]) - hwy::ConvertScalarTo<AccumT>(e[base + j])); // e now holds the final error
-  }
-
-  return energy;
-}
 
 template <typename T, typename AccumT>
 void CPUBackendT<T, AccumT>::ComputeSoftmaxCrossEntropyError(T* e, const T* z, const T* mu,
@@ -789,7 +566,7 @@ void CPUBackendT<T, AccumT>::AdamStep(T* param, const AccumT* grad, AccumT* m, A
   if constexpr (std::is_same_v<T, float> && std::is_same_v<AccumT, float>)
   {
     // Bit-exact reuse of the existing Highway-vectorized kernel, same
-    // OMP chunking as the non-templated CPUBackend::AdamStep().
+    // OMP chunking as the float path.
     float beta1_t = 1.0f - Sleef_powf_u10(beta1, static_cast<float>(*t));
     float beta2_t = 1.0f - Sleef_powf_u10(beta2, static_cast<float>(*t));
     float step_size = *lr * Sleef_sqrtf(beta2_t) / beta1_t;
@@ -1210,42 +987,7 @@ void CPUBackendT<T, AccumT>::AddBiasPerChannelNCHW(T* buf, const T* bias, size_t
     AddBiasPerChannel(buf + b * channels * spatialSize, bias, channels, spatialSize);
 }
 
-template <typename T, typename AccumT>
-AccumT CPUBackendT<T, AccumT>::ComputePrecisionWeightedErrorAndEnergy(T* e, const T* z, const T* mu,
-                                                                      const T* p, size_t batchSize,
-                                                                      size_t width) noexcept
-{
-  AccumT energy(0);
-  const ptrdiff_t maxBatch = static_cast<ptrdiff_t>(batchSize);
-  const ptrdiff_t maxWidth = static_cast<ptrdiff_t>(width);
 
-#pragma omp parallel for schedule(static) reduction(+ : energy)                                    \
-    collapse(2) if (batchSize * width > 256 && !omp_in_parallel())
-  for (ptrdiff_t b = 0; b < maxBatch; ++b)
-  {
-    for (ptrdiff_t i = 0; i < maxWidth; ++i)
-    {
-      size_t idx = (size_t)b * width + (size_t)i;
-      AccumT err = hwy::ConvertScalarTo<AccumT>(z[idx]) - hwy::ConvertScalarTo<AccumT>(mu[idx]);
-      e[idx] = hwy::ConvertScalarTo<T>(err);
-      AccumT precision = (std::max)(hwy::ConvertScalarTo<AccumT>(p[i]), AccumT(1e-8));
-      energy += AccumT(0.5) * precision * err * err - AccumT(0.5) * std::log(precision);
-    }
-  }
-  return energy;
-}
-
-template <typename T, typename AccumT>
-void CPUBackendT<T, AccumT>::ComputePrecisionWeightedError(T* e, const T* z, const T* mu,
-                                                           const T* /*p*/, size_t batchSize,
-                                                           size_t width) noexcept
-{
-  const size_t n = batchSize * width;
-#pragma omp parallel for schedule(static) if (n > 100000 && !omp_in_parallel())
-  for (size_t idx = 0; idx < n; ++idx)
-    e[idx] = hwy::ConvertScalarTo<T>(hwy::ConvertScalarTo<AccumT>(z[idx]) -
-                                     hwy::ConvertScalarTo<AccumT>(mu[idx]));
-}
 
 template <typename T, typename AccumT>
 void CPUBackendT<T, AccumT>::AxpyBroadcastInto(T* y, const T* x, const T* factor, size_t batchSize,
@@ -1268,26 +1010,6 @@ void CPUBackendT<T, AccumT>::AxpyBroadcastInto(T* y, const T* x, const T* factor
   }
 }
 
-template <typename T, typename AccumT>
-void CPUBackendT<T, AccumT>::MultiplyBroadcastInto(T* dst, const T* a, const T* factor, const T* b,
-                                                    size_t batchSize, size_t width) noexcept
-{
-  const ptrdiff_t maxBatch = static_cast<ptrdiff_t>(batchSize);
-  const ptrdiff_t maxWidth = static_cast<ptrdiff_t>(width);
-
-#pragma omp parallel for schedule(static)                                                          \
-    collapse(2) if (batchSize * width > 65536 && !omp_in_parallel())
-  for (ptrdiff_t batch = 0; batch < maxBatch; ++batch)
-  {
-    for (ptrdiff_t i = 0; i < maxWidth; ++i)
-    {
-      size_t idx = (size_t)batch * width + (size_t)i;
-      AccumT v = hwy::ConvertScalarTo<AccumT>(a[idx]) * hwy::ConvertScalarTo<AccumT>(factor[i]) *
-                hwy::ConvertScalarTo<AccumT>(b[idx]);
-      dst[idx] = hwy::ConvertScalarTo<T>(v);
-    }
-  }
-}
 
 template <typename T, typename AccumT>
 void CPUBackendT<T, AccumT>::UpdatePrecisionFromError(T* p, T* log_p, const T* e, size_t batchSize,

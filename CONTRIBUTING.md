@@ -65,8 +65,7 @@ Include in the PR description:
 - For anything performance-sensitive: before/after numbers. This codebase
   tracks throughput closely (see the README's benchmark tables), so a
   regression that isn't caught by a functional test can still be a real
-  problem. A quick before/after from `tests/tBenchmark.cpp` or
-  `tests/tProfile.cpp` output is enough; it doesn't need to be a formal
+  problem. A quick before/after timing is enough; it doesn't need to be a formal
   writeup.
 - Anything you're unsure about or deliberately left out of scope. Flagging
   this yourself saves a review round-trip.
@@ -110,9 +109,7 @@ uv run python build.py Release OpenBLAS --fast
 - **Do not use `pip install .` to build.** The `[tool.uv]` table in `pyproject.toml` makes `uv run`
   skip building pydeepity itself and skip the heavy `dev` group (torch); only the `build` group is
   installed by default. Add dev tools explicitly with `uv sync --group dev --no-install-project`.
-- Extra CMake options go on the end and are forwarded as-is, e.g.
-  `-DDEEPITY_ONEDNN_SYSTEM=ON` to use a system oneDNN (`dnf install onednn-devel`) instead of
-  compiling one from source. A local tree with system oneDNN and OpenBLAS is about 150 MB.
+- Extra CMake options go on the end and are forwarded as-is, e.g. `-DDEEPITY_SLEEF_SYSTEM=ON`.
 - The build log is `build/build.log`.
 
 ### Configuring locally
@@ -272,7 +269,7 @@ reproducible rather than depending on which machine happened to build it.
 ## Numerical / algorithmic gotchas
 
 Separate from build portability, but equally worth knowing before touching
-`DiscriminativePCLayer.cpp`:
+the compute kernels:
 
 - **BLAS threading is not controlled by `OMP_NUM_THREADS`.** OpenBLAS ships
   its own internal thread pool (usually pthreads-based), invisible to your

@@ -8,8 +8,8 @@
  * cuBLAS already runs that GEMM on TF32 tensor cores (see
  * CUDABackendCore.cu's constructor) -- it's skipping the full im2col
  * column-buffer materialization and the extra repack/launch overhead
- * that composition pays on every settling step, for the ImageNet-scale
- * FullConvPCLayer workloads where that overhead is no longer noise.
+ * that composition pays on every settling step, for the large
+ * convolution workloads where that overhead is no longer noise.
  * Builds to false-returning stubs (selecting the existing im2col+GEMM
  * fallback every caller already has) when DEEPITY_USE_CUDNN isn't
  * defined, i.e. cuDNN wasn't found at configure time -- see
@@ -99,8 +99,7 @@ struct ConvDescriptors
     CHECK_CUDNN(cudnnSetTensor4dDescriptor(
         output, CUDNN_TENSOR_NCHW, CUDNN_DATA_FLOAT, batchSize, outChannels, outH, outW));
     // [outChannels, inChannels, kernelH, kernelW], the exact memory
-    // layout every ConvPCLayer-family layer already stores its flat
-    // [outChannels, inChannels*kernelH*kernelW] weights in.
+    // layout of the flat [outChannels, inChannels*kernelH*kernelW] weights.
     CHECK_CUDNN(cudnnCreateFilterDescriptor(&filter));
     CHECK_CUDNN(cudnnSetFilter4dDescriptor(
         filter, CUDNN_DATA_FLOAT, CUDNN_TENSOR_NCHW, outChannels, inChannels, kernelH, kernelW));

@@ -1,7 +1,7 @@
 # --- DeepityCUDA: the actual CUDA backend, as a separate plugin -------
 #
 # Deliberately its own SHARED library, not part of Deepity: this is
-# where cuBLAS/cudart/cuDNN/CUTLASS and the .cu kernel sources actually
+# where cuBLAS/cudart/cuDNN and the .cu kernel sources actually
 # live, so none of that is a link-time dependency of the main Deepity
 # library/deepity_ext extension module. CUDAPluginLoader.cpp (compiled
 # into Deepity instead) dlopen()s/LoadLibrary()s this at runtime, only
@@ -11,26 +11,6 @@
 # build-tree executables, and is installed alongside deepity_ext below
 # for the wheel.
 if(DEEPITY_CUDA_ENABLED)
-    FetchContent_Declare(
-        cutlass
-        GIT_REPOSITORY https://github.com/NVIDIA/cutlass.git
-        # v3.7.0, not a newer 4.x: this project only targets compute_70
-        # through compute_90 (Volta-Hopper), has no use for Blackwell
-        # (SM100/SM103) kernels, and 4.8.0's SM100/SM103 headers hit a
-        # real, currently-unfixed MSVC bug (constexpr functions can't
-        # return dim3, a nonliteral type) that GCC doesn't reject --
-        # confirmed via CUTLASS's own v3.8.0 (first Blackwell) release
-        # notes: "CUTLASS 3.x builds are known to be down on Windows
-        # platforms for all CUDA toolkits." v3.7.0 is the last tag before
-        # Blackwell support was added, so the broken files don't exist.
-        GIT_TAG v3.7.0
-    )
-    set(CUTLASS_ENABLE_TESTS OFF CACHE BOOL "" FORCE)
-    set(CUTLASS_ENABLE_EXAMPLES OFF CACHE BOOL "" FORCE)
-    set(CUTLASS_ENABLE_TOOLS OFF CACHE BOOL "" FORCE)
-    set(CUTLASS_ENABLE_LIBRARY OFF CACHE BOOL "" FORCE)
-    FetchContent_MakeAvailable(cutlass)
-
     add_library(DeepityCUDA SHARED
         src/backend/cuda/CUDABackendCore.cu
         src/backend/cuda/CUDABackendGemm.cu
@@ -76,7 +56,7 @@ if(DEEPITY_CUDA_ENABLED)
     # utility code (Tensor, shared backend helpers), but nothing in
     # Deepity ever names a DeepityCUDA symbol directly -- the dependency
     # only goes this one direction.
-    target_link_libraries(DeepityCUDA PRIVATE Deepity CUDA::cublas CUDA::cudart CUTLASS)
+    target_link_libraries(DeepityCUDA PRIVATE Deepity CUDA::cublas CUDA::cudart)
 
     if(DEEPITY_CUDNN_ENABLED)
         target_include_directories(DeepityCUDA PRIVATE ${DEEPITY_CUDNN_INCLUDE_DIR})

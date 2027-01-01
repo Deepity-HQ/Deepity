@@ -78,7 +78,7 @@ jobs:
         run: uv pip install --system nanobind rich numpy
 
       - name: Restore ccache compiler cache
-        # oneDNN and SLEEF compile from source (about the whole build time); CMake picks ccache up
+        # SLEEF compiles from source (most of the build time); CMake picks ccache up
         # automatically. Keyed per compiler, with the newest earlier cache as the fallback.
         uses: actions/cache@v4
         with:
@@ -89,75 +89,18 @@ jobs:
       - name: Build and run C++ tests (Release)
         env:
           CCACHE_DIR: ${{ github.workspace }}/.ccache
-        # build.py runs ctest after the build: ModelIO/SafeTensors round
-        # trips, weight centering and the conv diagnostics. DEEPITY_BUILD_FUZZ adds
-        # the ASan/UBSan run of the file-parser mutation fuzzer.
+        # build.py runs ctest after the build: the graph model allocation and registry checks and the
+        # SafeTensors round trips.
+        # DEEPITY_BUILD_FUZZ adds the ASan/UBSan run of the file-parser mutation fuzzer.
         run: python build.py Release -DDEEPITY_BUILD_FUZZ=ON
 
-      - name: Python model-file tests
-        # The build leaves the extension next to the deepity package, so
-        # the repo root is the import path.
-        env:
-          OMP_WAIT_POLICY: PASSIVE
-          GOMP_SPINCOUNT: "0"
-        run: python tests/pyModelFilesVerify.py
-
-      - name: Seeded init is thread-count independent
-        env:
-          OMP_WAIT_POLICY: PASSIVE
-          GOMP_SPINCOUNT: "0"
-        run: python tests/pyThreadCountSeedVerify.py
-
-      - name: FullPCN buffers follow the configured features
-        env:
-          OMP_WAIT_POLICY: PASSIVE
-          GOMP_SPINCOUNT: "0"
-        run: python tests/pyTrimmedBuffersVerify.py
-
-      - name: Cross-entropy output error
-        env:
-          OMP_WAIT_POLICY: PASSIVE
-          GOMP_SPINCOUNT: "0"
-        run: python tests/pyCrossEntropyVerify.py
-
-      - name: fit() arguments
-        env:
-          OMP_WAIT_POLICY: PASSIVE
-          GOMP_SPINCOUNT: "0"
-        run: python tests/pyFitArgsVerify.py
-
-      - name: DLPack input
-        env:
-          OMP_WAIT_POLICY: PASSIVE
-          GOMP_SPINCOUNT: "0"
-        run: python tests/pyDlpackVerify.py
-
-      - name: Review fixes
-        env:
-          OMP_WAIT_POLICY: PASSIVE
-          GOMP_SPINCOUNT: "0"
-        run: python tests/pyReviewFixesVerify.py
-
-      - name: Re-running configure()
-        env:
-          OMP_WAIT_POLICY: PASSIVE
-          GOMP_SPINCOUNT: "0"
-        run: python tests/pyReconfigureVerify.py
-
-      - name: CLI and model cards
-        env:
-          OMP_WAIT_POLICY: PASSIVE
-          GOMP_SPINCOUNT: "0"
-        run: python tests/pyCliVerify.py
-
-      - name: ONNX export round trip
-        # Deepity -> ONNX -> onnxruntime must match the forward path.
+      - name: Python tests
+        # The build leaves the extension next to the deepity package, so the repo root is the import path.
         env:
           OMP_WAIT_POLICY: PASSIVE
           GOMP_SPINCOUNT: "0"
         run: |
-          uv pip install --system onnx onnxruntime
-          python tests/pyOnnxVerify.py
+          for t in tests/py*Verify.py; do python "$t" || exit 1; done
 
       - name: Upload build log
         if: always()
@@ -237,21 +180,19 @@ jobs:
         # than retyping the same flags here, so CI exercises the exact
         # preset a human would run locally - if the preset breaks, CI
         # catches it instead of it silently rotting.
-        # oneDNN and Google Benchmark are off here: this job only runs the file-format tests, and building
-        # oneDNN from source is most of the build time. The wheel jobs still build with oneDNN.
         env:
           CCACHE_DIR: ${{ github.workspace }}\.ccache
-        run: cmake --preset windows-clang -DDEEPITY_USE_ONEDNN=OFF -DDEEPITY_BUILD_BENCHMARKS=OFF 2>&1 | Tee-Object -FilePath windows-configure.log
+        run: cmake --preset windows-clang 2>&1 | Tee-Object -FilePath windows-configure.log
 
       - name: Build
         env:
           CCACHE_DIR: ${{ github.workspace }}\.ccache
-        run: cmake --build build/Release --config Release --parallel --target SafeTensorsVerify ModelIOVerify FormatFuzz 2>&1 | Tee-Object -FilePath windows-build.log
+        run: cmake --build build/Release --config Release --parallel --target SafeTensorsVerify FormatFuzz 2>&1 | Tee-Object -FilePath windows-build.log
 
       - name: Model file tests
         # The file-format tests only (reader, writer, mmap via MapViewOfFile, round trips, fuzz). They
         # are what has never run on Windows. The rest of the suite is not run here yet.
-        run: ctest --test-dir build/Release -C Release --output-on-failure -R "SafeTensorsVerify|ModelIOVerify|FormatFuzz"
+        run: ctest --test-dir build/Release -C Release --output-on-failure -R "SafeTensorsVerify|FormatFuzz"
 
       - name: Upload logs
         if: always()
@@ -295,19 +236,17 @@ jobs:
         run: uv pip install --system nanobind rich numpy
 
       - name: Build and run C++ tests (Release)
-        # oneDNN is x86-only, and the default arch flags are x86 ones.
-        run: python build.py Release OpenBLAS --no-cuda -DDEEPITY_USE_ONEDNN=OFF -DDEEPITY_BUILD_BENCHMARKS=OFF "-DDEEPITY_ARCH_FLAGS=-march=armv8-a"
+        # The default arch flags are x86 ones.
+        run: python build.py Release OpenBLAS --no-cuda "-DDEEPITY_ARCH_FLAGS=-march=armv8-a"
 
       - name: Python tests
         env:
           OMP_WAIT_POLICY: PASSIVE
           GOMP_SPINCOUNT: "0"
         run: |
-          python tests/pyModelFilesVerify.py
-          python tests/pyCrossEntropyVerify.py
-          python tests/pyFitArgsVerify.py
-          python tests/pyDlpackVerify.py
-          python tests/pyReviewFixesVerify.py
+          python tests/pyGraphFullPCNVerify.py
+          python tests/pyGraphObjectsVerify.py
+          python tests/pyGraphModelFileVerify.py
 
       - name: Upload build log
         if: always()
@@ -411,15 +350,14 @@ jobs:
         continue-on-error: true
         run: choco install ccache -y --no-progress
 
-      # Keyed on oneDNN's pinned version; bump the suffix if that changes.
       - name: Restore ccache compiler cache
         id: ccache-restore
         uses: actions/cache/restore@v4
         with:
           path: ${{ github.workspace }}/.ccache
-          key: ccache-wheels-${{ matrix.os }}-onednn-v3.13.4-${{ github.sha }}
+          key: ccache-wheels-${{ matrix.os }}-${{ github.sha }}
           restore-keys: |
-            ccache-wheels-${{ matrix.os }}-onednn-v3.13.4-
+            ccache-wheels-${{ matrix.os }}-
 
       - name: Build wheels
         uses: pypa/cibuildwheel@v2.21
@@ -444,7 +382,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: ${{ github.workspace }}/.ccache
-          key: ccache-wheels-${{ matrix.os }}-onednn-v3.13.4-${{ github.sha }}
+          key: ccache-wheels-${{ matrix.os }}-${{ github.sha }}
 
       - name: Upload wheels
         uses: actions/upload-artifact@v4
@@ -519,9 +457,9 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ${{ github.workspace }}/.ccache
-          key: ccache-fast-wheels-${{ matrix.os }}-onednn-v3.13.4-${{ github.sha }}
+          key: ccache-fast-wheels-${{ matrix.os }}-${{ github.sha }}
           restore-keys: |
-            ccache-fast-wheels-${{ matrix.os }}-onednn-v3.13.4-
+            ccache-fast-wheels-${{ matrix.os }}-
 
       # CMAKE_ARGS overrides pyproject.toml's portable-build arch flags --
       # CMake's own last-one-wins for a repeated -D takes this override.
@@ -539,7 +477,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: ${{ github.workspace }}/.ccache
-          key: ccache-fast-wheels-${{ matrix.os }}-onednn-v3.13.4-${{ github.sha }}
+          key: ccache-fast-wheels-${{ matrix.os }}-${{ github.sha }}
 
       - name: Attach wheels to GitHub Release
         uses: softprops/action-gh-release@v3.0.3
@@ -576,7 +514,7 @@ jobs:
         run: python3 build.py --fast --no-cuda --no-tests --no-python-bindings -DCMAKE_CXX_COMPILER=icpx -DCMAKE_C_COMPILER=icx
 
       # Ships the whole include/ tree, not just include/deepity/ --
-      # ModelIO.h pulls in the vendored nlohmann/json.hpp header too.
+      # The vendored nlohmann/json.hpp header is part of the public headers too.
       - name: Package library + headers
         run: |
           pkg="deepity-${GITHUB_REF_NAME#v}-linux-x86_64"

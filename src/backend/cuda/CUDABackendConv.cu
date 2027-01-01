@@ -2,7 +2,7 @@
  * @file CUDABackendConv.cu
  * @brief CUDABackend's im2col-based convolution support: the batched-GEMM
  * repack, the Im2Col/Col2Im transform pair, and 2D max pooling. Mirrors
- * the "Convolution (im2col-based, ConvPCLayer family)" section of
+ * the "Convolution (im2col-based)" section of
  * IComputeBackend.h. Split out of the former monolithic CUDABackend.cu,
  * see CUDABackendCore.cu, CUDABackendGemm.cu, CUDABackendElementwise.cu,
  * CUDABackendActivations.cu, CUDABackendFusedOps.cu, CUDABackendOptimizer.cu

@@ -82,8 +82,7 @@ body:
       label: Relevant log output
       description: >
         Paste relevant output from `build/build.log`, a stack trace, or (for
-        performance regressions) `tests/tBenchmark.cpp` / `tests/tProfile.cpp`
-        output. This will be automatically formatted as code, no need for
+        performance regressions) a timing of the slow step. This will be automatically formatted as code, no need for
         backticks.
       render: shell
 

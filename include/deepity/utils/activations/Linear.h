@@ -15,11 +15,6 @@ namespace Deep
 /// activations through ActivationFn.
 static inline void linear([[maybe_unused]] float* x, [[maybe_unused]] size_t n) noexcept {}
 
-/// @brief Derivative of linear(): a constant 1 everywhere.
-static inline void dLinear(float* x, size_t n, [[maybe_unused]] bool activated = false) noexcept
-{
-  std::fill(x, x + n, 1.0f);
-}
 
 /// @brief Two-buffer variant of dLinear, src is unused (the
 /// derivative of a linear function is a constant), kept for

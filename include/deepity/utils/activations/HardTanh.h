@@ -20,14 +20,6 @@ static inline void hardTanh(float* x, size_t n) noexcept
     x[i] = std::clamp(x[i], -1.0f, 1.0f);
 }
 
-/// @brief In-place derivative: 1 where the value is strictly inside
-/// (-1, 1), else 0. Exact whether computed from the pre-activation z
-/// or the already-activated value.
-static inline void dHardTanh(float* x, size_t n, [[maybe_unused]] bool activated = false) noexcept
-{
-  for (size_t i = 0; i < n; i++)
-    x[i] = (x[i] > -1.0f && x[i] < 1.0f) ? 1.0f : 0.0f;
-}
 
 /// @brief Two-buffer variant: reads src, writes the derivative into dst.
 static inline void dHardTanhInto(float* RESTRICT dst, const float* RESTRICT src, size_t n) noexcept

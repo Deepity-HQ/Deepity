@@ -1,4 +1,4 @@
-"""GraphSimplePCN against the legacy SimplePCN: same layers, same starting weights, same batches."""
+"""GraphSimplePCN: training, refusals, options, save and load."""
 import os
 import sys
 
@@ -26,51 +26,8 @@ def new_layers(sizes, acts):
     return out
 
 
-def legacy_layers(sizes, acts):
-    """The legacy builder puts an Activation on the layer feeding the Linear it follows, so each one moves one Linear later."""
-    out = []
-    for i, (a, b) in enumerate(zip(sizes, sizes[1:])):
-        out.append(dp.Linear(a, b))
-        if i > 0 and acts[i - 1] != "linear":
-            out.append(ACTS[acts[i - 1]]())
-    if acts[-2:-1] and len(acts) > 1 and acts[-2] != "linear":
-        out.append(ACTS[acts[-2]]())
-    return out
-
-
-def compare(name, sizes, acts, tol, steps=12, B=4, T=3, **kw):
-    legacy_kw = {k: v for k, v in kw.items() if k in ("learning_rate", "inference_rate", "lmbda", "optimizer", "use_cross_entropy", "center_weights")}
-    legacy = dp.SimplePCN(*legacy_layers(sizes, acts), batch_size=B).configure(seed=5, **legacy_kw)
-    new = dp.GraphSimplePCN(*new_layers(sizes, acts), batch_size=B).configure(**kw)
-    raw = new.model.raw
-    for i in range(len(acts)):
-        raw.set_param(f"W{i}", np.array(legacy.layers[i].weights, dtype=np.float32))
-        raw.set_param(f"b{i}", np.array(legacy.layers[i].biases, dtype=np.float32))
-    rng = np.random.default_rng(1)
-    for _ in range(steps):
-        x = rng.standard_normal((B, sizes[0])).astype(np.float32)
-        y = rng.standard_normal((B, sizes[-1])).astype(np.float32)
-        if kw.get("use_cross_entropy"):
-            y = np.eye(sizes[-1], dtype=np.float32)[rng.integers(0, sizes[-1], B)]
-        legacy.train_step(x, y, T)
-        new.train_step(x, y, T)
-    diff = max(np.abs(np.array(legacy.layers[i].weights).ravel() - raw.get_param(f"W{i}")).max() for i in range(len(acts)))
-    check(f"{name}: weights match the legacy SimplePCN (max diff {diff:.1e})", diff < tol)
-    # The legacy predict settles from zero beliefs, which approaches the forward pass the graph model runs.
-    out = np.abs(np.asarray(legacy.predict(x, 5000)).reshape(B, -1) - new.predict(x)).max()
-    check(f"{name}: predictions match a long-settled legacy predict (max diff {out:.1e})", out < max(tol * 10, 1e-4))
-
-
 S, A = [6, 8, 8, 3], ["tanh", "tanh", "linear"]
 HP = dict(learning_rate=5e-2, inference_rate=0.1, lmbda=1e-3)
-compare("SGD", S, A, 1e-5, **HP)
-compare("SGD, relu", S, ["relu", "relu", "linear"], 1e-5, **HP)
-compare("SGD, sigmoid", S, ["sigmoid", "tanh", "linear"], 1e-5, **HP)
-compare("SGD, no hidden activation", S, ["linear", "linear", "linear"], 1e-5, **HP)
-compare("SGD, one hidden layer", [6, 8, 3], ["tanh", "linear"], 1e-5, **HP)
-compare("SGD, cross-entropy", S, A, 1e-5, use_cross_entropy=True, **HP)
-compare("AdamW", S, A, 1e-4, optimizer="ADAMW", **{**HP, "learning_rate": 2e-3})
-compare("weight centering", S, A, 1e-5, center_weights=True, **HP)
 
 
 def trained(**kw):

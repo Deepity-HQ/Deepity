@@ -1,8 +1,7 @@
-# Deepity model format (v1)
+# Deepity model format
 
-Status: format version 1, implemented. The container, hash, tensor names, `deepity.model` and
-`deepity.inference` are written and read for every Python network class. Checkpoints, sharding,
-mmap and the converters are described below. Open items are in `TODO.md`.
+Status: graph format 1, implemented. A model saved from a `Graph` network is one safetensors file
+that holds the graph, its weights and, when saved trainable, the state to continue training.
 
 ## Goals
 
@@ -31,124 +30,36 @@ All values are strings. Deepity keys are prefixed `deepity.`.
 
 | Key | Value |
 |---|---|
-| `deepity.format_version` | `"1"`. Bumped only for incompatible changes. |
-| `deepity.kind` | `"inference"` or `"checkpoint"`. |
-| `deepity.training_tensors` | Optional. `"omitted"` marks an inference artifact written without training-only tensors (Psi). |
-| `deepity.model` | JSON string: architecture, see below. |
-| `deepity.inference` | JSON string: default settling settings, see below. |
-| `deepity.created_by` | e.g. `"deepity 0.1.0a9"`. Informational. |
+| `deepity.graph_format` | `"1"`. Bumped only for incompatible changes. |
+| `deepity.graph` | JSON: the graph spec (states, edges, rules, optimizer, scalars). A run-only file leaves out the rules, periodic jobs and the params only they use. |
+| `deepity.graph_hash` | Hash of the `deepity.graph` text, checked on load so an edited spec is refused. |
+| `deepity.runtime` | Trainable files only. JSON with the counters and the step count. |
 | `deepity.content_blake3` | Optional hex hash of the data region. |
 | `deepity.dtypes` | Optional JSON map from tensor name to logical dtype, for non-standard types. |
+| `deepity.card` | Optional model card, see below. |
 
 Readers ignore unknown `deepity.*` keys, unknown tensors, and unknown fields inside the JSON
-values (a hyperparameter this version cannot take is dropped with a warning). Only the version is
-checked, on every load path (`load`, `load_weights`, `resume`, metadata reads):
+values. A `graph_format` newer than the reader's is an error naming both versions. What can still
+fail is a spec this build cannot construct, such as a rule name it has not registered; the error
+names it. The version is bumped for any change an older reader could not safely ignore.
 
-- No `format_version` at all (a foreign or pre-versioned file) loads.
-- A value that is not a positive integer is an error ("invalid").
-- A version greater than the reader's is an error naming both ("written with model format version 2,
-  but this build reads up to version 1"). `deepity inspect` still opens such a file and shows it.
-
-What can still fail is a model description the build cannot construct: an unknown `network`, layer
-`kind` or activation, or a layer missing a required field. Each is an error that names it. The
-version is bumped for any change an older reader could not safely ignore, such as a new required
-tensor, a changed layout or meaning of an existing field, or a new layer kind.
-
-## Model description (`deepity.model`)
-
-Written by every Python network class (weights never pass through Python). The C++ `*NetworkT`
-templates save and load the same tensors under the same names but write no `deepity.model`, so a
-file made from them needs a hand-built network of matching layers to load into.
-
-```json
-{
-  "network": "DKPPCN",
-  "batch_size": 64,
-  "device": "cpu",
-  "dtype": "float32",
-  "layers": [
-    {"kind": "linear", "in": 784, "out": 512, "activation": "relu"},
-    {"kind": "linear", "in": 512, "out": 10, "activation": "linear"}
-  ],
-  "hyperparameters": {"learning_rate": 0.001, "inference_rate": 0.1, "lmbda": 0.01}
-}
-```
-
-`network` selects the class (`dtype` appears only for networks that have one). `hyperparameters`
-are the keyword arguments of the network's `configure()`. A convolution layer is
-`{"kind": "convolution", "out_channels", "kernel": [h, w], "stride": [h, w], "pad": [h, w], "activation"}`.
-Layer kinds and fields are versioned by `format_version`. Unknown fields are ignored.
-`deepity.load(path)` rebuilds the network, then loads the weights over the fresh initialization.
-
-## Inference defaults (`deepity.inference`)
-
-```json
-{"mode": "iterative", "inference_steps": 1}
-```
-
-These are the defaults a loaded model uses for `predict`. Callers can override them. `mode` states
-which prediction the file describes: `"iterative"` is the full settling model (the only mode
-written today); `"forward"` is reserved for a forward-only export. A file with a missing `mode` is
-`"iterative"`, and a loader rejects a mode it does not know instead of guessing.
-
-## Importing weights from other files
-
-`net.load_weights(path, strict=True, rename=None)` (C++: `ModelIO::LoadWeights`) fills a network
-from any safetensors file, such as one exported from another framework. `rename` maps each file tensor name to a
-Deepity name (`layers.0.weight`). Dtype and shape must match. With `strict=True` any missing or
-unused tensor raises, naming all of them; with `strict=False` the call returns
-`(missing, unexpected)` and loads the rest. Optimizer tensors in a checkpoint are not "unexpected".
+`net.save(path, trainable=True)` writes everything; `trainable=False` writes a run-only file.
+`GraphNetwork.load(path, batch_size, device)` rebuilds the model for a batch size and device.
 
 ## Tensor names
 
-`layers.{i}.weight`, `layers.{i}.bias` for every artifact, plus `layers.{i}.p` (precisions) where a network
-has them and `layers.{i}.psi` (feedback weights) for the DKP family. `predict()` never reads Psi, so
-an **inference artifact** may leave it out: `save(path, for_inference=True)` or
-`deepity convert SRC DST --inference` (which also turns a checkpoint into one, dropping the optimizer
-tensors and `deepity.training`). Such a file has `deepity.training_tensors = "omitted"`. It loads and predicts identically; a
-network loaded from it that trains again starts from a fresh Psi, so use a checkpoint to resume.
-A plain `save()` still writes Psi. Without the marker, a file that lacks any tensor the network needs
-is an error naming it (a truncated file never loads with random weights). A checkpoint cannot omit
-training tensors. A checkpoint adds:
+- `param/{name}`: every parameter the graph declares (weights, biases, precisions, feedback
+  matrices), `F32`, shaped as the spec says. A run-only file keeps only the params its edges use.
+- `state/{name}`: belief and error state that predictions need.
+- Other slot names (optimizer moments, counters) appear only in trainable files.
 
-- `layers.{i}.psi` (DKP feedback weights, full `[size, terminal]` shape; also in plain `save()` files)
-- `optimizer.layers.{i}.{weight,bias,psi}.{m,v}`: Adam/AdamW moments, same shapes and dtype
-  rules as the matching parameter (`F32` or `F64` by the network's accumulation type)
-- `optimizer.layers.{i}.step` and `optimizer.layers.{i}.psi_step`: `I32`, shape `[1]`, the
-  Adam/AdamW step counts for W and b, and for Psi
-- Caller state (epoch, global step, learning-rate schedule position, RNG state) is the string
-  metadata key `deepity.training`, a JSON object the caller supplies and gets back unchanged
-
-A checkpoint has `deepity.kind = "checkpoint"`. Loading one as an inference model reads its
-weights and ignores the rest. Implemented for `DirectKPPCNetwork`, `DirectKPPCNetworkT`, `FullPCNetwork`,
-`FullPCNetworkT`, `FullConvPCNetwork`, `GaussSeidelPCNetwork`, `GaussSeidelPCNetworkT`,
-`DiscriminativePCNetwork`, `ConvPCNetwork`, `SimplePCNetwork`, `SimpleConvPCNetwork`,
-`ConvPCNetworkT`, `FullConvPCNetworkT` and the `T` forms of the Simple networks: every network class has
-a state dict now. After loading weights, layers that cache log(precision) rebuild it
-from the loaded p. (The conv layers already keep their
-moments in the ordinary state dict as `m_W`, `v_W`, ..., so a conv checkpoint adds only the step
-counters.) A network whose layers have no optimizer accessors refuses to write one.
-
-On a GPU backend a layer names the backend that holds its tensors and counters
-(`Layer::DeviceStateBackend()`), and `ModelIO` copies them through it. The file is identical to a CPU
-one, so a checkpoint moves between devices. Tested on the CPU with `ForceDeviceStaging()`, and on an
-A100 for `FullPCN`, `DKPPCN`, `SimplePCN`, `SimpleConvolutionalPCN` and `ConvolutionalPCN`. A GPU
-resumes its own checkpoint exactly; CPU and GPU predictions differ by about 1e-3 relative (TF32).
-`GaussSeidelPCN`, `SequentialPCN` and `FullConvPCNetwork` have not been run on a GPU.
-
-Layers with no weights (the terminal layer) write no tensors. Zero-size tensors are not written.
-Legacy files use `layer_{i}.{W,b,Psi}`; a reader detects them by
-`__metadata__.format == "deepity_safetensors"` and maps the names.
-
-Decided: names are positional per layer (`layers.{i}.weight`), not per-module paths. A network is a
-flat list of layers, so the index is stable and needs no registry. The legacy `layer_N.*` names are
-read for compatibility and never written. Other files' names are mapped on import with `rename`.
+Names come from the graph, not from a layer index, so the same spec always produces the same names.
 
 ## Layout rules
 
 - Row-major, little-endian on disk.
-- `shape` is the logical shape. Padded rows (Psi `rowStride`) are never stored.
-- Dense `weight`: `[out, in]`. Convolution `weight`: `[outChannels, inChannels * kH * kW]`.
+- `shape` is the logical shape. Padded rows are never stored.
+- Dense weight: `[out, in]`. Convolution weight: `[outChannels, inChannels * kH * kW]`.
 
 ## Dtypes
 
@@ -191,27 +102,22 @@ Making it correct needs byte-swapped loads and a real big-endian machine or emul
 - Every `data_offsets` range lies inside the file, ranges do not overlap, and offsets are in order.
 - `prod(shape) * dtype size` equals the byte length of each tensor.
 - dtype is on an allow-list; unknown dtypes are an error, not a guess.
-- A tensor required by the model description but missing, or with the wrong shape, is an error
-  that names the tensor.
+- A tensor the graph needs but the file lacks, or one with the wrong size, is an error that names it.
 
 ## Compatibility
 
 - Format versions are integers. A reader supports every version up to its own.
 - Golden files for each version live in `tests/data/` and are loaded by CI on every build:
-  `golden_v1.safetensors` (container), `golden_v1_dtypes.safetensors` (one tensor for every dtype,
-  exact bytes checked) and `legacy_a8_dkp.safetensors`. Regenerate with
+  `golden_v1.safetensors` (container), and `golden_v1_dtypes.safetensors` (one tensor for every dtype,
+  exact bytes checked). Regenerate with
   `SafeTensorsVerify --write-golden <path>` or `--write-golden-dtypes <path>`, only on a deliberate
   format change.
-- Files written by 0.1.0a7 and a8 (legacy names, no metadata) stay readable. The two releases wrote
-  the same format (`ModelIO.h` is identical between the tags), so one fixture, `legacy_a8_dkp.safetensors`,
-  covers both.
 
 ## Sharding
 
-A large model may be split across files with an index, as Hugging Face does. `ModelIO::SaveSharded`
-(and `SaveCheckpointSharded`) write `<stem>-00001-of-0000N.safetensors` files plus
-`<stem>.safetensors.index.json`. From Python, `net.save(path, max_shard_bytes=...)` and
-`save_checkpoint` do the same when `path` ends in `.safetensors.index.json` (default 2 GiB per shard).
+A large model may be split across files with an index, as Hugging Face does. `deepity convert` (and `deepity.convert`) writes `<stem>-00001-of-0000N.safetensors` files plus
+`<stem>.safetensors.index.json` when the destination ends in `.safetensors.index.json` (default 2 GiB
+per shard).
 
 ```json
 {"metadata": {"total_size": 123456, "shard_count": 4},
@@ -225,35 +131,16 @@ A large model may be split across files with an index, as Hugging Face does. `Mo
 - Shards fill in tensor order and close when the next tensor would pass the size limit. A tensor
   larger than the limit gets a shard of its own.
 - Shards are written first and the index last, each atomically, so an index never names a missing
-  shard. Saving again over an old set does not delete shards the new set no longer uses.
+  shard. Converting again over an old set does not delete shards the new set no longer uses.
 - A reader opens a path ending in `.index.json` as one logical file. It rejects a shard name that
   is not a plain file name beside the index, a tensor present in a different shard than the index
   says, an indexed tensor that no shard holds, and an index with no tensors.
 
-## Exporting to ONNX
-
-`deepity.export_onnx(net, path)` writes `act(x W0^T + b0) W1^T + b1 ...` as Gemm and activation nodes
-(opset 20, dynamic batch). That is `net.predict(x, inference_steps=0)`, verified against
-onnxruntime to 1e-5 for relu, sigmoid, tanh and gelu (Deepity's tanh approximation). It carries no
-settling, so it can differ from `predict` with the model's default steps. Convolutional networks
-(`SimpleConvolutionalPCN`, `ConvolutionalPCN`) export as Reshape, Conv, activation and Flatten nodes; the input
-stays the flattened `[batch, C*H*W]` and the reference is `predict_with_projection(x, 0)`, because their
-plain `predict(x, 0)` leaves the output at zero. Mixing dense and convolution layers is not supported.
-
-`SimplePCN` and `SequentialPCN` predict by settling from a cleared state, so their plain `predict` is not the
-forward path and the exported graph is only a forward approximation of them; `FullPCN`, `DKPPCN` and
-`GaussSeidelPCN` predict from the forward pass, where every error is already zero, so the graph matches
-`predict` at any step count. The iterative settling itself is not exported.
-
-A `GaussSeidelPCN` has no separate terminal layer, so its `predict` returns the last layer's belief, the
-previous layer's prediction; its exported graph therefore leaves the last `Linear` out and ends one layer earlier.
-
 ## Model card (`deepity.card`)
 
 A JSON object of plain values the author chooses, at most 64 KiB, for example
-`{"license": "MIT", "description": "...", "training_data": "MNIST", "metrics": {"accuracy": 0.97}}`.
-Set it with `net.card = {...}` before `save`. `deepity.load` puts it back on the network, so a
-re-save keeps it. No field is required and loaders ignore ones they do not know.
+`{"license": "MIT", "description": "..."}`. `deepity.read_card(path)` returns it, or `{}` when the
+file has none. No Python call writes one yet. No field is required and readers ignore ones they do not know.
 
 ## Command line
 
@@ -262,8 +149,8 @@ deepity inspect model.safetensors [--json] [--no-verify]
 deepity convert model.safetensors model.safetensors.index.json --max-shard-size 500MB
 ```
 
-`inspect` validates the file (hash included unless `--no-verify`) and prints the network, layers,
-card, metadata and a tensor table. `convert` converts between a single safetensors file and a shard set, or strips a checkpoint down to an
+`inspect` validates the file (hash included unless `--no-verify`) and prints the graph, card,
+metadata and a tensor table. `convert` converts between a single safetensors file and a shard set, or strips a checkpoint down to an
 inference file (`--inference`).
 
 ## Plain tensor files
@@ -277,7 +164,7 @@ Supported: float16/32/64, int8..64, uint8..64 and bool (stored as `BOOL`, one by
 `SafeTensorsReader` maps the file by default and falls back to buffered reads. `Bytes(entry)`
 gives a zero-copy pointer and `Mapping(entry)` an owner that keeps it valid, which is how
 `deepity.read_tensors` returns read-only numpy views. Truncating a mapped file while it is open
-can crash the reader, as with any mmap; write models by replacing the file, as `Save` does.
+can crash the reader, as with any mmap; write models by replacing the file, as `save` does.
 
 On Windows a mapped file cannot be replaced or deleted at all, so saving over a path whose tensors are still
 viewed (for example an array from `read_tensors`) fails with an error that says so. Drop the arrays, or pass

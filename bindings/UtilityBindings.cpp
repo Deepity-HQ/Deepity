@@ -2,7 +2,7 @@
  * @file UtilityBindings.cpp
  * @brief nanobind bindings for free-standing utilities (StreamAlignedBatcher,
  * activation functions, OpenMP/cache introspection). Split out of the former
- * monolithic pybinding.cpp, see LayerBindings.cpp / NetworkBindings.cpp for
+ * monolithic pybinding.cpp, see LayerBindings.cpp for
  * the rest.
  */
 #include "UtilityBindings.h"
@@ -25,7 +25,6 @@
 #include <deepity/backend/Backend.h>
 #include <deepity/io/SafeTensors.h>
 #include <deepity/utils/Activations.h>
-#include <deepity/utils/ModelIO.h>
 #include <deepity/utils/Optimize.h>
 #include <deepity/utils/RandomizeDistribution.h>
 #include <deepity/utils/StreamAlignedBatcher.h>
@@ -164,7 +163,7 @@ nb::dict ReadTensors(const std::string& path, bool verifyHash, bool mmap)
     nb::object a;
     if (e.packed || e.dtype == "BF16" || e.dtype == "F16")
       throw nb::value_error(("tensor '" + e.name + "' has dtype " + e.dtype + ", which numpy cannot hold here; "
-                             "use ModelIO to load it into a network").c_str());
+                             "read it with the graph model loader").c_str());
     else if (e.dtype == "F32") a = TensorToNumpy<float>(reader, e);
     else if (e.dtype == "F64") a = TensorToNumpy<double>(reader, e);
     else if (e.dtype == "I64") a = TensorToNumpy<int64_t>(reader, e);
@@ -317,7 +316,12 @@ void bind_utilities(nb::module_& m)
         "mmap the arrays are read-only views of the mapped file (no copy, nothing read until "
         "touched); the mapping stays alive as long as any array does. F16, BF16 and packed 4-bit "
         "tensors raise; load those into a network instead.");
-  m.def("read_model_metadata", &Deep::ModelIO::ReadMetadata, nb::arg("filepath"),
+  m.def("read_model_metadata", [](const std::string& path)
+        {
+          const Deep::io::SafeTensorsReader reader(path, /*verifyHash=*/false);
+          Deep::io::CheckFormatVersion(reader.Metadata(), path);
+          return reader.Metadata();
+        }, nb::arg("filepath"),
         "Validates a model file and returns its string metadata (architecture, inference defaults, "
         "format version) without reading the weights. Raises on a missing or corrupt file.");
   m.def("get_l2_cache_bytes", &Deep::GetL2CacheBytes,

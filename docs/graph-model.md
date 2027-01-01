@@ -190,5 +190,4 @@ and its target kind is `hebbian`, `chain`, `fixed` or `alias`.
 
 Two numbers settle most questions: the same spec on CPU and CUDA, and the model against the network it
 replaces. Set both sides to the same weights with `set_param` (legacy side: `set_weights`, `set_biases`),
-run the same batches, and compare `get_param` after N steps. `rework/compare_learning.py` and the
-`tests/pyGraph*Verify.py` scripts do exactly this and are the best examples of the pattern.
+run the same batches, and compare `get_param` after N steps. The `tests/pyGraph*Verify.py` scripts do exactly this and are the best examples of the pattern.

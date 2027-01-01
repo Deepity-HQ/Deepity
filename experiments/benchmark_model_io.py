@@ -2,7 +2,7 @@
 
   OMP_WAIT_POLICY=PASSIVE GOMP_SPINCOUNT=0 uv run --with safetensors python experiments/benchmark_model_io.py [MiB]
 
-Also times `deepity.load` onto the CPU and, with a CUDA build, onto the GPU.
+Also times `GraphNetwork.load` onto the CPU and, with a CUDA build, onto the GPU.
 Writes one file of random float32 tensors (default 512 MiB) in each format, then times a full
 load that touches every byte (sum of each tensor), best of 5. Timings are warm-cache: drop the page
 cache as root (`echo 3 > /proc/sys/vm/drop_caches`) between runs for cold numbers.
@@ -63,7 +63,7 @@ def main():
         cases.append(("np.load (.npz)", lambda: touch(np.load(npz_path))))
         # A Deepity-written file carries a BLAKE3, so verification can be timed too.
         dp_path = os.path.join(tmp, "d.safetensors")
-        net = dp.FullPCN(dp.Linear(8192, 8192), batch_size=1)
+        net = dp.GraphFullPCN(dp.Linear(8192, 8192), batch_size=1)
         net.configure(learning_rate=1e-3)
         net.save(dp_path)
         size = os.path.getsize(dp_path)
@@ -73,15 +73,15 @@ def main():
         ]
         # Whole-model loads onto a device, which rebuild the network: the CPU run is the baseline for the CUDA one
         # (the single mapped-file-to-device copy). Skipped without a usable CUDA build.
-        cases.append(("deepity.load, device=cpu (BLAKE3 checked)", lambda: dp.load(dp_path, device="cpu")))
+        cases.append(("GraphNetwork.load, device=cpu (BLAKE3 checked)", lambda: dp.GraphNetwork.load(dp_path, 1, "cpu")))
         try:
-            dp.FullPCN(dp.Linear(4, 4), batch_size=1, device="cuda").configure(learning_rate=1e-3)
-            cases.append(("deepity.load, device=cuda (BLAKE3 checked)", lambda: dp.load(dp_path, device="cuda")))
+            dp.GraphFullPCN(dp.Linear(4, 4), batch_size=1, device="cuda").configure(learning_rate=1e-3)
+            cases.append(("GraphNetwork.load, device=cuda (BLAKE3 checked)", lambda: dp.GraphNetwork.load(dp_path, 1, "cuda")))
         except Exception as error:  # noqa: BLE001
             print(f"no CUDA device ({type(error).__name__}), skipping the device load cases")
         for name, fn in cases:
             t = best(fn)
-            nbytes = size if name.startswith(("deepity file", "deepity.load")) else total
+            nbytes = size if name.startswith(("deepity file", "GraphNetwork.load")) else total
             print(f"{name:44s} {t * 1000:9.1f} ms {nbytes / t / 1e9:7.2f} GB/s")
 
 

@@ -1,4 +1,4 @@
-"""The C++ GraphModel against the C++ FullPCN, one phase at a time (docs/design/graph-runtime.md, phase 1)."""
+"""The C++ GraphModel against the NumPy interpreter, one phase at a time (docs/design/graph-runtime.md, phase 1)."""
 import os
 import sys
 
@@ -22,29 +22,6 @@ def check(name, ok):
 ACT = {"tanh": dp.TanH, "relu": dp.ReLU, "linear": None}
 
 
-def predict_case(name, sizes, acts, B):
-    layers = []
-    for i in range(len(sizes) - 1):
-        layers.append(dp.Linear(sizes[i], sizes[i + 1]))
-        if ACT[acts[i]] is not None:
-            layers.append(ACT[acts[i]]())
-    net = dp.FullPCN(*layers, batch_size=B)
-    net.configure(seed=5)
-    model = dy.GraphModel(cases.fullpcn_spec(sizes, acts, feedback="off"), B)
-    for i in range(len(sizes) - 1):
-        model.set_param(f"W{i}", np.ascontiguousarray(net.layers[i].weights, dtype=np.float32))
-        model.set_param(f"b{i}", np.ascontiguousarray(net.layers[i].biases, dtype=np.float32))
-    x = np.random.default_rng(1).normal(size=(B, sizes[0])).astype(np.float32)
-    want = np.array(net.predict(x if B > 1 else x[0])).reshape(B, -1)
-    got = model.predict(x, sizes[-1])
-    diff = float(np.abs(want - got).max())
-    check(f"predict, {name} (max diff {diff:.1e})", diff < 1e-6)
-
-
-predict_case("2 layers, batch 1", [6, 3], ["linear"], 1)
-predict_case("tanh hidden, batch 1", [6, 8, 3], ["tanh", "linear"], 1)
-predict_case("3 layers, batch 4", [6, 8, 8, 3], ["tanh", "relu", "linear"], 4)
-
 model = dy.GraphModel(cases.fullpcn_spec([3, 2], ["linear"], feedback="off"), 1)
 w = np.arange(6, dtype=np.float32)
 model.set_param("W0", w)
@@ -56,73 +33,7 @@ except (ValueError, RuntimeError):
     check("a wrong-sized set_param is refused", True)
 
 
-
-def train_case(name, sizes, acts, B=1, T=1, steps=15, loss="mse", opt="SGD", decay=1e-3, tol=2e-5, fl=0.0,
-               fto=False, psi_opt="SGD", ipc=False, residual=False, epc=False):
-    layers = []
-    for i in range(len(sizes) - 1):
-        layers.append(dp.Linear(sizes[i], sizes[i + 1]))
-        if ACT[acts[i]] is not None:
-            layers.append(ACT[acts[i]]())
-    net = dp.FullPCN(*layers, batch_size=B)
-    net.configure(seed=5, learning_rate=1e-2, inference_rate=0.1, feedback_rate=fl, lmbda=decay,
-                  optimizer=opt, psi_optimizer=psi_opt, feedback_through_optimizer=fto,
-                  use_cross_entropy=(loss == "ce"), use_ipc=ipc, use_residual_connections=residual, use_epc=epc)
-    spec = cases.fullpcn_spec(sizes, acts, loss=loss, feedback=("sum" if fto else "sgd") if fl or fto else "off",
-                              opt=opt.lower(), psi_opt=psi_opt.lower(), fl=fl, decay=decay, ipc=ipc, residual=residual,
-                              epc=epc)
-    model = dy.GraphModel(spec, B)
-    n = len(sizes) - 1
-    for i in range(n):
-        model.set_param(f"W{i}", np.ascontiguousarray(net.layers[i].weights, dtype=np.float32))
-        model.set_param(f"b{i}", np.ascontiguousarray(net.layers[i].biases, dtype=np.float32))
-        if np.size(net.layers[i].psi) == model.param_size(f"Psi{i}"):
-            model.set_param(f"Psi{i}", np.array(net.layers[i].psi, dtype=np.float32))
-    rng = np.random.default_rng(1)
-    for _ in range(steps):
-        x = rng.normal(size=(B, sizes[0])).astype(np.float32)
-        t = rng.integers(0, sizes[-1], B)
-        y = np.eye(sizes[-1], dtype=np.float32)[t] if loss == "ce" else rng.normal(size=(B, sizes[-1])).astype(np.float32)
-        net.train_step(x if B > 1 else x[0], y if B > 1 else y[0], inference_steps=T)
-        model.train_step(x, y, T)
-    worst = 0.0
-    for i in range(n):
-        worst = max(worst, float(np.abs(np.array(net.layers[i].weights).ravel() - model.get_param(f"W{i}")).max()))
-        worst = max(worst, float(np.abs(np.array(net.layers[i].biases).ravel() - model.get_param(f"b{i}")).max()))
-        if np.size(net.layers[i].psi) == model.param_size(f"Psi{i}"):
-            worst = max(worst, float(np.abs(np.array(net.layers[i].psi).ravel() - model.get_param(f"Psi{i}")).max()))
-    check(f"train, {name}: weights after {steps} steps (max diff {worst:.1e})", worst < tol)
-
-
-train_case("SGD, 1 layer, T=0", [6, 3], ["linear"], T=0)
-train_case("SGD, 2 layers, T=1", [6, 8, 3], ["tanh", "linear"])
-train_case("SGD, 3 layers, T=3", [6, 8, 8, 3], ["tanh", "tanh", "linear"], T=3)
-train_case("SGD, batch of 4", [6, 8, 3], ["tanh", "linear"], B=4, T=2)
-train_case("SGD, relu", [6, 8, 8, 3], ["relu", "relu", "linear"], T=2)
-train_case("SGD, cross-entropy", [6, 8, 3], ["tanh", "linear"], loss="ce", T=2)
-train_case("Adam", [6, 8, 8, 3], ["tanh", "tanh", "linear"], opt="ADAM", T=2)
-train_case("AdamW", [6, 8, 8, 3], ["tanh", "tanh", "linear"], opt="ADAMW", T=2)
-
-train_case("direct feedback, SGD", [6, 8, 8, 3], ["tanh", "tanh", "linear"], T=2, fl=1e-2)
-train_case("direct feedback, T=0", [6, 8, 8, 3], ["tanh", "tanh", "linear"], T=0, fl=1e-2)
-train_case("direct feedback, batch of 4, AdamW", [6, 8, 8, 3], ["tanh", "tanh", "linear"], B=4, T=2, fl=1e-2, opt="ADAMW")
-train_case("direct feedback, Adam Psi", [6, 8, 8, 3], ["tanh", "tanh", "linear"], T=2, fl=1e-3, opt="ADAMW", psi_opt="ADAM")
-train_case("direct feedback, cross-entropy", [6, 8, 8, 3], ["tanh", "tanh", "linear"], T=2, fl=1e-2, loss="ce")
-train_case("feedback through the optimizer, AdamW", [6, 8, 8, 3], ["tanh", "tanh", "linear"], T=2, fl=1e-2, opt="ADAMW", fto=True, loss="ce")
-train_case("feedback through the optimizer, SGD", [6, 8, 8, 3], ["tanh", "tanh", "linear"], T=0, fl=1e-2, fto=True)
-
 H3, A3 = [6, 8, 8, 8, 3], ["tanh", "tanh", "tanh", "linear"]
-train_case("residual connections", H3, A3, T=2, residual=True)
-train_case("residual connections, AdamW, batch of 4", H3, A3, T=2, residual=True, opt="ADAMW", B=4)
-train_case("iPC", [6, 8, 8, 3], ["tanh", "tanh", "linear"], T=2, ipc=True)
-train_case("iPC, AdamW, batch of 4, T=3", [6, 8, 8, 3], ["tanh", "tanh", "linear"], T=3, ipc=True, opt="ADAMW", B=4)
-train_case("iPC with direct feedback", [6, 8, 8, 3], ["tanh", "tanh", "linear"], T=2, ipc=True, fl=1e-2)
-train_case("iPC with residual connections", H3, A3, T=2, ipc=True, residual=True)
-
-train_case("ePC", [6, 8, 8, 3], ["tanh", "tanh", "linear"], T=2, epc=True)
-train_case("ePC, AdamW, batch of 4, T=3", [6, 8, 8, 3], ["tanh", "tanh", "linear"], T=3, epc=True, opt="ADAMW", B=4)
-train_case("ePC with residual connections", H3, A3, T=2, epc=True, residual=True)
-train_case("ePC, cross-entropy, direct feedback", [6, 8, 8, 3], ["tanh", "tanh", "linear"], T=2, epc=True, loss="ce", fl=1e-2)
 
 
 def chain_case(name, B, T, opt, steps=20, loss="mse"):
@@ -172,45 +83,6 @@ def shared_case(B, T):
 
 shared_case(1, 2)
 shared_case(4, 1)
-
-
-def dkp_case(name, rule, opt, T, B=4, steps=15, decay=1e-3):
-    sizes, acts = [12, 10, 10, 4], ["tanh", "tanh", "linear"]
-    net = dp.DKPPCN(dp.Linear(12, 10), dp.TanH(), dp.Linear(10, 10), dp.TanH(), dp.Linear(10, 4), batch_size=B)
-    net.configure(learning_rate=1e-2, inference_rate=0.1, feedback_rate=5e-2, lmbda=decay, optimizer=opt, psi_rule=rule)
-    net.randomize_weights(3)
-    if rule == "dfp":
-        net.set_psi_rule("dfp")
-    spec = cases.fullpcn_spec(sizes, acts, opt=opt.lower(), fl=5e-2, lr=1e-2, decay=decay)
-    spec = cases.with_chain(spec) if rule == "dfp" else spec
-    spec["compat"] |= {"feedback_before_settle": True}
-    for r in spec["rules"]:
-        for t in r.get("error", []):
-            t.pop("decay", None)
-        if r["kind"] == "psi":
-            r["opt"].pop("decay", None)
-    model = dy.GraphModel(spec, B)
-    for i in range(3):
-        model.set_param(f"W{i}", np.ascontiguousarray(net.layers[i].weights, dtype=np.float32))
-        model.set_param(f"b{i}", np.ascontiguousarray(net.layers[i].biases, dtype=np.float32))
-        model.set_param(f"Psi{i}", np.array(net.layers[i].psi, dtype=np.float32))
-    rng = np.random.default_rng(1)
-    for _ in range(steps):
-        x = rng.normal(size=(B, 12)).astype(np.float32)
-        y = rng.normal(size=(B, 4)).astype(np.float32)
-        net.train_step(x, y, inference_steps=T)
-        model.train_step(x, y, T)
-    worst = 0.0
-    for i in range(3):
-        for n, a in (("W", net.layers[i].weights), ("b", net.layers[i].biases), ("Psi", net.layers[i].psi)):
-            worst = max(worst, float(np.abs(np.array(a).ravel() - model.get_param(f"{n}{i}")).max()))
-    check(f"DKPPCN, {name} (max diff {worst:.1e})", worst < 2e-5)
-
-
-dkp_case("kp, SGD, T=2", "kp", "SGD", 2)
-dkp_case("kp, AdamW, T=2", "kp", "ADAMW", 2)
-dkp_case("dfp, SGD, T=2", "dfp", "SGD", 2)
-dkp_case("dfp, AdamW, T=3", "dfp", "ADAMW", 3)
 
 
 def orth_case(name, sizes, acts, every, B=2, steps=12):

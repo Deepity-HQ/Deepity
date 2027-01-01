@@ -65,11 +65,6 @@ CUDABackend::CUDABackend()
   // the VGG-7 genuine-PC-settling collapse investigation) -- no new
   // binding needed, since this is read once at construction.
   SetAllowTF32(std::getenv("DEEPITY_DISABLE_TF32") == nullptr);
-
-  err = cudaMalloc(&scalarScratch, sizeof(float));
-  if (err != cudaSuccess)
-    throw std::runtime_error(std::string("CUDABackend: cudaMalloc(scalarScratch) failed: ") +
-                             cudaGetErrorString(err));
 }
 
 CUDABackend::~CUDABackend()
@@ -86,30 +81,6 @@ CUDABackend::~CUDABackend()
     cudaFree(onesVector);
   if (workspace)
     cudaFree(workspace);
-  if (scalarScratch)
-    cudaFree(scalarScratch);
-  if (batchedGemmDeviceA)
-    cudaFree(batchedGemmDeviceA);
-  if (batchedGemmDeviceB)
-    cudaFree(batchedGemmDeviceB);
-  if (batchedGemmDeviceC)
-    cudaFree(batchedGemmDeviceC);
-  if (batchedGemmHostA)
-    cudaFreeHost(batchedGemmHostA);
-  if (batchedGemmHostB)
-    cudaFreeHost(batchedGemmHostB);
-  if (batchedGemmHostC)
-    cudaFreeHost(batchedGemmHostC);
-  if (groupedProblemSizes)
-    cudaFree(groupedProblemSizes);
-  if (groupedLda)
-    cudaFree(groupedLda);
-  if (groupedLdb)
-    cudaFree(groupedLdb);
-  if (groupedLdc)
-    cudaFree(groupedLdc);
-  if (groupedWorkspace)
-    cudaFree(groupedWorkspace);
 #ifdef DEEPITY_USE_CUDNN
   cudnnDestroy(this->cudnnHandle);
 #endif
@@ -181,10 +152,6 @@ void CUDABackend::Synchronize()
   cudaerr::ThrowIfSet();
 }
 
-std::uintptr_t CUDABackend::GetStreamHandle() const noexcept
-{
-  return reinterpret_cast<std::uintptr_t>(stream);
-}
 
 float* CUDABackend::Allocate(size_t numFloats)
 {
@@ -215,14 +182,6 @@ void CUDABackend::Copy(float* dst, const float* src, size_t numFloats) noexcept
     CUDA_RECORD(cudaMemcpyAsync(dst, src, numFloats * sizeof(float), cudaMemcpyDefault, stream));
 }
 
-void CUDABackend::Copy2D(float* dst, size_t dstStride, const float* src, size_t srcStride,
-                         size_t rows, size_t cols) noexcept
-{
-  if (!dst || !src || rows == 0 || cols == 0)
-    return;
-  CUDA_RECORD(cudaMemcpy2DAsync(dst, dstStride * sizeof(float), src, srcStride * sizeof(float),
-                                cols * sizeof(float), rows, cudaMemcpyDefault, stream));
-}
 
 void CUDABackend::CopyFromHost(float* deviceDst, const float* hostSrc, size_t numFloats) noexcept
 {

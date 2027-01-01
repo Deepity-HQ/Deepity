@@ -10,7 +10,7 @@
 #SBATCH --output=cuda-modelio-%j.out
 #SBATCH --error=cuda-modelio-%j.err
 
-# Builds Deepity with CUDA on a GPU node and runs the model-IO tests that touch the device.
+# Builds Deepity with CUDA on a GPU node and runs the ctest suite, including the tests that touch the device.
 # Submit with: sbatch tests/cuda_model_io.slurm      (or run the same lines inside `srun --pty` / salloc)
 # Module names come from `module spider` on Ascend (there is no openblas module, so this builds with MKL).
 cd ~/Jack_rose1775/Deepity || exit 1
@@ -31,7 +31,7 @@ echo "MKLROOT=$MKLROOT"
 export OMP_WAIT_POLICY=PASSIVE GOMP_SPINCOUNT=0
 
 # CUDA build (no --no-cuda). cuDNN is off: these tests are dense networks, and the Ascend CUDA module
-# does not put cudnn.h where the build looks. Add -D flags your cluster needs (oneDNN locations).
+# does not put cudnn.h where the build looks. Add -D flags your cluster needs.
 uv run python build.py Release MKL --jobs 4 -DDEEPITY_USE_CUDNN=OFF || exit 1
 
 echo "=== C++ tests (includes the CUDA ones) ==="

@@ -8,6 +8,8 @@ import time
 
 import numpy as np
 
+# TF32 rounding flips near-zero Adam gradients, so the comparison runs in full FP32.
+os.environ.setdefault("DEEPITY_DISABLE_TF32", "1")
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 import deepity as dp  # noqa: E402
 from deepity import dy  # noqa: E402
@@ -215,13 +217,6 @@ if "--time" in sys.argv:
                 m = dy.GraphModel(spec, B, dev)
                 label = "GraphModel cpu" if dev == "cpu" else f"GraphModel cuda, {'graph capture' if capture == '1' else 'eager launches'}"
                 rows.append((label, per_step(lambda a, b: m.train_step(a, b, 2), x, y)))
-        try:
-            net = dp.FullPCN(*layers(), batch_size=B, device="cuda")
-            net.configure(seed=5, learning_rate=1e-3, inference_rate=0.1, optimizer="AdamW", use_cross_entropy=True)
-            xs, ys = (x, y) if B > 1 else (x[0], y[0])
-            rows.append(("FullPCN cuda", per_step(lambda a, b: net.train_step(xs, ys, inference_steps=2), x, y)))
-        except (AttributeError, RuntimeError) as err:
-            print(f"time: FullPCN cuda unavailable: {err}")
         for label, ms in rows:
             print(f"time: batch {B:5d} {label:38s} {ms:8.3f} ms per train step (T=2)")
 

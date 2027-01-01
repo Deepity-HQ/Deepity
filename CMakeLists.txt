@@ -15,20 +15,10 @@ set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 
 option(DEEPITY_ENABLE_CUDA "Build with CUDA support" ON)
-option(DEEPITY_USE_CUDNN "Use cuDNN for ConvPCLayer-family convolutions instead of the im2col+GEMM path (CUDA only; falls back automatically if cuDNN isn't found)" ON)
+option(DEEPITY_USE_CUDNN "Use cuDNN for convolutions instead of the im2col+GEMM path (CUDA only; falls back automatically if cuDNN isn't found)" ON)
 option(DEEPITY_BUILD_PYTHON_BINDINGS "Build the Python bindings target" ON)
 # Recommended if on Intel CPUs
 option(DEEPITY_USE_MKL "Use Intel MKL instead of OpenBLAS (Intel CPUs only -- MKL has a documented history of deliberately worse performance on non-Intel CPUs via runtime dispatch)" OFF)
-# Fuses SimplePCLayer's MatMul + AddBiasBroadcast into one oneDNN
-# matmul-with-bias call (CPU only; falls back to the existing
-# separate-call path automatically if OFF or oneDNN isn't found). ON by
-# default -- this is the GEMM path every benchmark number in the README
-# was measured against.
-option(DEEPITY_USE_ONEDNN "Use Intel oneDNN for a fused GEMM+bias epilogue, avoiding AddBiasBroadcast's separate memory pass" ON)
-# Building oneDNN from source takes ~90 min; ON uses a system package
-# (e.g. Fedora's onednn-devel) instead, falling back to source if not
-# found. For local dev only -- wheel builds want the static source build.
-option(DEEPITY_ONEDNN_SYSTEM "Prefer a system-installed oneDNN (via find_package) over building one from source" OFF)
 # AMD ROCm Coming soon...
 
 # These are set automatically in build.py based on --native/distributed/fast
@@ -37,7 +27,7 @@ set(DEEPITY_MSVC_ARCH_FLAGS "/arch:AVX2" CACHE STRING "Architecture flags for MS
 
 # Deliberately NOT applied via add_compile_options() here: that's
 # directory-scoped, so it would leak into every FetchContent'd
-# third-party target too (SLEEF, Highway, CUTLASS, Benchmark) -- SLEEF
+# third-party target too (SLEEF, Highway) -- SLEEF
 # already builds its own SSE2/AVX2/AVX512 variants internally and
 # doesn't want an external -march override forcing one choice, and
 # Highway's whole point (runtime dispatch across ISA levels) is defeated
@@ -76,10 +66,8 @@ include(${CMAKE_CURRENT_LIST_DIR}/cmake/PgoLto.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/cmake/Dependencies.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/cmake/OpenBLAS.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/cmake/Simd.cmake)
-include(${CMAKE_CURRENT_LIST_DIR}/cmake/OneDnn.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/cmake/DeepityLibrary.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/cmake/CudaPlugin.cmake)
-include(${CMAKE_CURRENT_LIST_DIR}/cmake/Benchmarks.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/cmake/Tests.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/cmake/CompilerFlags.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/cmake/PythonBindings.cmake)

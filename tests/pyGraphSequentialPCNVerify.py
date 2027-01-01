@@ -1,4 +1,4 @@
-"""GraphSequentialPCN against the legacy SequentialPCN: same layers, same starting weights, same batches."""
+"""GraphSequentialPCN: training, refusals, options, save and load."""
 import os
 import sys
 
@@ -26,34 +26,8 @@ def layers(sizes, acts):
     return out
 
 
-def compare(name, sizes, acts, tol, projection=False, steps=12, B=4, T=3, **kw):
-    legacy = dp.SequentialPCN(*layers(sizes, acts), batch_size=B).configure(**kw)
-    new = dp.GraphSequentialPCN(*layers(sizes, acts), batch_size=B).configure(projection=projection, **kw)
-    raw = new.model.raw
-    for i in range(len(acts)):
-        raw.set_param(f"W{i}", np.array(legacy.layers[i].weights, dtype=np.float32))
-    method = legacy.train_step_with_projection if projection else legacy.train_step
-    rng = np.random.default_rng(1)
-    for _ in range(steps):
-        x = rng.standard_normal((B, sizes[0])).astype(np.float32)
-        y = rng.standard_normal((B, sizes[-1])).astype(np.float32)
-        if kw.get("use_cross_entropy"):
-            y = np.eye(sizes[-1], dtype=np.float32)[rng.integers(0, sizes[-1], B)]
-        method(x.ravel(), y.ravel(), T)
-        new.train_step(x, y, T)
-    diff = max(np.abs(np.array(legacy.layers[i].weights).ravel() - raw.get_param(f"W{i}")).max() for i in range(len(acts)))
-    check(f"{name}: weights match the legacy SequentialPCN (max diff {diff:.1e})", diff < tol)
-
-
 S, A = [6, 8, 8, 3], ["tanh", "tanh", "linear"]
 HP = dict(learning_rate=1e-2, inference_rate=0.1, precision_rate=5e-2, lmbda=1e-3)
-compare("zero start, SGD", S, A, 1e-5, **HP)
-compare("projection, SGD", S, A, 1e-5, projection=True, **HP)
-compare("zero start, AdamW", S, A, 1e-4, optimizer="ADAMW", **HP)
-compare("projection, AdamW", S, A, 1e-4, projection=True, optimizer="ADAMW", **HP)
-compare("zero start, relu", S, ["relu", "relu", "linear"], 1e-5, **HP)
-compare("zero start, cross-entropy", S, A, 1e-5, use_cross_entropy=True, **HP)
-compare("zero start, weight centering", S, A, 1e-5, center_weights=True, **HP)
 
 
 def trained(**kw):

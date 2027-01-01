@@ -127,34 +127,6 @@ ipc = cases.with_precision(cases.fullpcn_spec(SIZES, ACTS, ipc=True))
 refused("a precision with iPC", ipc, "plain settle")
 
 
-
-def legacy_case(opt, method, order, zero_start, expect_equal, steps=30, B=4, T=3):
-    import deepity as dp
-
-    net = dp.SequentialPCN(dp.Linear(6, 8), dp.TanH(), dp.Linear(8, 8), dp.TanH(), dp.Linear(8, 3), batch_size=B)
-    net.configure(learning_rate=1e-2, inference_rate=0.1, precision_rate=5e-2, lmbda=1e-3, optimizer=opt.upper())
-    spec = cases.discriminative_spec(SIZES, ACTS, order=order, opt=opt, zero_start=zero_start)
-    model = dy.GraphModel(spec, B)
-    for i in range(3):
-        model.set_param(f"W{i}", np.ascontiguousarray(net.layers[i].weights, dtype=np.float32))
-    rng = np.random.default_rng(1)
-    for _ in range(steps):
-        x = rng.normal(size=(B, 6)).astype(np.float32)
-        y = rng.normal(size=(B, 3)).astype(np.float32)
-        getattr(net, method)(x.ravel(), y.ravel(), T)
-        model.train_step(x, y, T)
-    diff = max(float(np.abs(np.array(net.layers[i].weights).ravel() - model.get_param(f"W{i}")).max()) for i in range(3))
-    what = "matches" if expect_equal else "is not"
-    check(f"SequentialPCN.{method}, {opt}: the graph with {order}, zero start {zero_start} {what} it (max diff {diff:.1e})",
-          diff < 1e-5 if expect_equal else diff > 1e-5)
-
-
-for opt in ("sgd", "adamw"):
-    legacy_case(opt, "train_step_with_projection", "before_weights", False, True)
-    legacy_case(opt, "train_step", "after_weights", True, True)
-    legacy_case(opt, "train_step_with_projection", "after_weights", False, False)
-    legacy_case(opt, "train_step", "before_weights", True, False)
-
 with tempfile.TemporaryDirectory() as tmp:
     model = dy.GraphModel(weighted, 4)
     for k, v in init_params(plain, 3).items():

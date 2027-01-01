@@ -1,6 +1,6 @@
 import numpy as np
 import os
-from deepity import SimplePCN
+from deepity import GraphSimplePCN
 from deepity.layer import Linear, Sigmoid
 
 N_BATCHES = 20  # enough to exercise every activation type, both
@@ -49,30 +49,21 @@ def load_pgo_subset():
 def main():
     X, Y, BATCH_SIZE = load_pgo_subset()
 
-    # SimplePCN's declarative architecture always gives the LAST Linear
-    # (before the auto-appended terminal sink) a linear activation --
-    # nothing can follow it in the tuple, since the architecture must end
-    # on a Linear. So the sigmoid coverage goes on the two hidden layers
-    # instead; still exercises the same code paths (dSigmoidInto,
-    # dLinearInto, etc.) this workload cares about.
-    net = SimplePCN(
+    # The architecture ends on a Linear with no activation, so the sigmoid
+    # coverage goes on the two hidden layers.
+    net = GraphSimplePCN(
         Linear(784, 512), Sigmoid(),
         Linear(512, 512), Sigmoid(),
         Linear(512, 10),
         batch_size=BATCH_SIZE,
     )
     net.configure(learning_rate=0.00373, inference_rate=0.08, optimizer="ADAM")
-    net.set_mu_cache_threshold(0.0)
-
-    rng_init = np.random.default_rng(7)
-    for layer in net.layers[:-1]:
-        layer.weights[:] = rng_init.uniform(-0.3, 0.3, layer.weights.shape).astype(np.float32)
 
     print(f"PGO workload: running {N_BATCHES} batches, 30 steps each...")
     for b in range(N_BATCHES):
         X_batch = X[b * BATCH_SIZE:(b + 1) * BATCH_SIZE]
         Y_batch = Y[b * BATCH_SIZE:(b + 1) * BATCH_SIZE]
-        net.train_step_with_projection(X_batch, Y_batch, 30)
+        net.train_step(X_batch, Y_batch, 30)
 
     print("PGO workload complete.")
 

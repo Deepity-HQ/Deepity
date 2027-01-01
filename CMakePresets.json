@@ -25,18 +25,6 @@
             }
         },
         {
-            "name": "CLANG",
-            "displayName": "Clang 22.1.8 x86_64-redhat-linux-gnu",
-            "description": "Using compilers: C = /usr/bin/clang, CXX = /usr/bin/clang++",
-            "binaryDir": "${sourceDir}/out/build/${presetName}",
-            "cacheVariables": {
-                "CMAKE_INSTALL_PREFIX": "${sourceDir}/out/install/${presetName}",
-                "CMAKE_C_COMPILER": "/usr/bin/clang",
-                "CMAKE_CXX_COMPILER": "/usr/bin/clang++",
-                "CMAKE_BUILD_TYPE": "Debug"
-            }
-        },
-        {
             "name": "gpu",
             "displayName": "Linux GPU (CUDA + Python 3.12)",
             "description": "Cloud GPU instance configuration -- Python 3.12 pinned explicitly (avoids Ubuntu 22.04's default python3 resolving to the system's 3.10, which has no nanobind installed and no ABI match with anything built here). CMAKE_CUDA_ARCHITECTURES set for Ampere (compute_86, matches RTX 3090/A4000/etc) -- change to 89 for Ada Lovelace (RTX 4060 Ti/4070/4090), 80 for A100, 90 for H100.",

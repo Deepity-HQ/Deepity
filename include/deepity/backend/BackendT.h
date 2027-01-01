@@ -7,8 +7,7 @@
 
 /**
  * @file BackendT.h
- * @brief Templated counterpart to Backend.h's CreateBackend(), for
- * FullPCNetworkT<T, AccumT>.
+ * @brief Templated counterpart to Backend.h's CreateBackend().
  */
 
 namespace Deep

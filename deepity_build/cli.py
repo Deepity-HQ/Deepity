@@ -257,13 +257,13 @@ def _needs_reconfigure(config: BuildConfig, ninja: str | None = None) -> bool:
     """True if CMake must actually be re-run: no cache yet, the cache
     predates the root CMakeLists.txt, or any -D flag this invocation
     would pass (including extra_cmake_args pass-throughs like
-    -DDEEPITY_USE_ONEDNN=ON) differs from what's already cached.
+    -DDEEPITY_SLEEF_SYSTEM=ON) differs from what's already cached.
 
     Without the mtime half of this check, editing CMakeLists.txt (new
     source files, new flags, a new default like CMAKE_CUDA_ARCHITECTURES)
     has NO effect on an existing build directory. Without the -D-diff
     half, switching a cached option on an unchanged CMakeLists.txt (e.g.
-    BLAS vendor, or an experimental flag like DEEPITY_USE_ONEDNN) is
+    BLAS vendor, or an experimental flag like DEEPITY_USE_MKL) is
     silently ignored instead -- the stale CMakeCache.txt's old value
     wins, with no error, until someone remembers --clean. Both failure
     modes mean the stale CMakeCache.txt is reused forever and the

@@ -7,7 +7,7 @@
 /**
  * @file Im2Col.h
  * @brief Standalone im2col / col2im utilities: convolution expressed
- * as matrix multiplication, so ConvPCLayer can reuse cblas_sgemm
+ * as matrix multiplication, so convolution can reuse cblas_sgemm
  * rather than needing hand-written conv kernels.
  *
  * Col2Im is the true mathematical adjoint of Im2Col

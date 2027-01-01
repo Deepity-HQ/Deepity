@@ -108,8 +108,6 @@ int main()
     return 1;
   }
 
-  printf("PASSED (though note: if this test PASSES but the real training run still\n");
-  printf("crashes, the bug is NOT in MatMul itself, look at buffer sizing/lifetime\n");
-  printf("in DirectKPPCLayer's actual DirectFeedbackUpdate() call site instead.\n");
+  printf("PASSED\n");
   return 0;
 }

@@ -1,10 +1,8 @@
 /**
  * @file QuantFormatBindings.cpp
  * @brief nanobind bindings for QuantFormat.h's sub-8-bit storage types
- * and their free Decode/Encode functions -- previously only reachable
- * transitively through a FullPCNetwork_fp4_e2m1/FullPCLayer_fp4_e2m1
- * instance's train_step()/predict(), never directly. Split out like
- * LayerBindings.cpp/NetworkBindings.cpp/UtilityBindings.cpp.
+ * and their free Decode/Encode functions. Split out like
+ * UtilityBindings.cpp.
  */
 #include "QuantFormatBindings.h"
 #include "BindingHelpers.h"

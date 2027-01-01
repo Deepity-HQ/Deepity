@@ -27,8 +27,7 @@ Closes #
 
 <!--
 If this touches anything in the hot path (layer updates, activations, memory
-arena, SIMD kernels), include before/after numbers - a quick tests/tBenchmark.cpp
-or tests/tProfile.cpp run is enough, it doesn't need to be a formal writeup.
+arena, SIMD kernels), include before/after numbers. A quick timing is enough; it does not need to be a formal writeup.
 Delete this section if not applicable.
 -->
 

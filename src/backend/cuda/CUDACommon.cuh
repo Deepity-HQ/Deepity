@@ -69,7 +69,7 @@ inline void ThrowIfSet()
 #define CUDA_RECORD(call) ::Deep::cudaerr::Record((call), #call, __FILE__, __LINE__)
 
 /// @brief Records the most recent CUDA error (if any) after a raw `<<<...>>>` launch.
-/// cuBLAS/CUTLASS calls check their own returned status instead.
+/// cuBLAS calls check their own returned status instead.
 #define CHECK_CUDA_LAUNCH() CUDA_RECORD(cudaGetLastError())
 
 namespace Deep

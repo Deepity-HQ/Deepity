@@ -1,7 +1,7 @@
 /**
  * @file CPUBackendHighway.cpp
  * @brief Google Highway (github.com/google/highway) runtime-dispatched
- * implementations for several CPUBackend elementwise kernels that were
+ * implementations for several CPU backend elementwise kernels that were
  * previously plain scalar loops: AddBiasPerChannel, Fill, MultiplyInto,
  * and (for a subset of ActivationType, see below)
  * FusedActivationDerivativeMultiply, FusedStateUpdate and
@@ -19,13 +19,13 @@
  * dType is evaluated from the raw pre-activation z, which for dSIGMOID
  * and dTANH needs std::exp / Sleef_tanhf_u10 respectively -- see
  * ActivationDerivativeScalar in Activations.h). All three transcendental
- * cases stay on CPUBackend.cpp's existing scalar path for whichever of
+ * cases stay on CPUBackendT.cpp's scalar path for whichever of
  * those three kernels needs them.
  *
  * FusedActivationDerivativeMultiplyFromPreact, below, is the exception:
  * it needs the derivative from the raw pre-activation value for EVERY
- * ActivationType (it's SimplePCLayer/SimpleConvPCLayer's correctness-
- * fixed convention, see those layers' own UpdateState()/UpdateWeights()),
+ * ActivationType (the correctness-fixed convention of the simple
+ * layers),
  * so skipping dGELU/dSIGMOID/dTANH isn't an option. It uses
  * hwy/contrib/math/math-inl.h's own portable, vectorized Tanh instead of
  * SLEEF -- a few ULP looser (see that header's documented precision
@@ -896,47 +896,16 @@ HWY_EXPORT(ActivationIntoF16Hwy);
 HWY_EXPORT(ActivationDerivativeIntoF16Hwy);
 HWY_EXPORT(ActivationDerivativeIntoAccumF16Hwy);
 
-void AddBiasPerChannelDispatch(float* buf, const float* bias, size_t channels,
-                               size_t spatialSize) noexcept
-{
-  HWY_DYNAMIC_DISPATCH(AddBiasPerChannelHwy)(buf, bias, channels, spatialSize);
-}
 
-void FusedActivationDerivativeMultiplyDispatch(float* dst, const float* a, float* activatedInOut,
-                                               ActivationType dType, size_t n) noexcept
-{
-  HWY_DYNAMIC_DISPATCH(FusedActivationDerivativeMultiplyHwy)(dst, a, activatedInOut, dType, n);
-}
 
-void FillDispatch(float* buf, size_t n, float value) noexcept
-{
-  HWY_DYNAMIC_DISPATCH(FillHwy)(buf, n, value);
-}
 
 void MultiplyIntoDispatch(float* dst, const float* a, const float* b, size_t n) noexcept
 {
   HWY_DYNAMIC_DISPATCH(MultiplyIntoHwy)(dst, a, b, n);
 }
 
-void FusedStateUpdateDispatch(float* z, const float* feedback, ActivationType dType, const float* e,
-                              size_t n, float ir) noexcept
-{
-  HWY_DYNAMIC_DISPATCH(FusedStateUpdateHwy)(z, feedback, dType, e, n, ir);
-}
 
-void FusedStateUpdateMomentumDispatch(float* z, float* v, const float* feedback,
-                                      ActivationType dType, const float* e, size_t n, float ir,
-                                      float beta) noexcept
-{
-  HWY_DYNAMIC_DISPATCH(FusedStateUpdateMomentumHwy)(z, v, feedback, dType, e, n, ir, beta);
-}
 
-void FusedActivationDerivativeMultiplyFromPreactDispatch(float* dst, const float* a,
-                                                          const float* preact, ActivationType dType,
-                                                          size_t n) noexcept
-{
-  HWY_DYNAMIC_DISPATCH(FusedActivationDerivativeMultiplyFromPreactHwy)(dst, a, preact, dType, n);
-}
 
 void ComputeSoftmaxCrossEntropyErrorRowDispatch(float* eRow, const float* zRow,
                                                  const float* muRow, size_t nextSize) noexcept
@@ -944,12 +913,6 @@ void ComputeSoftmaxCrossEntropyErrorRowDispatch(float* eRow, const float* zRow,
   HWY_DYNAMIC_DISPATCH(ComputeSoftmaxCrossEntropyErrorRowHwy)(eRow, zRow, muRow, nextSize);
 }
 
-void ComputeErrorAndActivationChunkDispatch(float* e, float* zF, const float* z, const float* mu,
-                                             ActivationType activationType, size_t start,
-                                             size_t end) noexcept
-{
-  HWY_DYNAMIC_DISPATCH(ComputeErrorAndActivationChunkHwy)(e, zF, z, mu, activationType, start, end);
-}
 
 void AdamStepChunkDispatch(float* param, const float* grad, float* m, float* v, size_t start,
                            size_t end, float stepSize, float beta1, float beta2,

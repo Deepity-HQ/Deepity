@@ -68,7 +68,7 @@ def is_cuda_array(x) -> bool:
 def to_cuda_capsule(x, stream_ptr: int):
     """Exports x as a DLPack capsule, explicitly synchronized against
     stream_ptr (an integer CUDA stream handle, e.g. a CUDA-device
-    FullPCNetwork's own `stream_handle` property) before this returns.
+    network's own `stream_handle` property) before this returns.
 
     This is NOT the same as a bare x.__dlpack__() call: with no stream
     argument, DLPack's spec has the producer synchronize against the

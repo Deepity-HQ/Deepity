@@ -24,7 +24,7 @@ public:
   /// @param backend Non-owning pointer to the backend that will
   /// perform the allocation; must outlive this Tensor.
   /// @param device Which device this Tensor lives on, must match
-  /// what `backend` itself actually allocates on (a CPUBackend
+  /// what `backend` itself actually allocates on (a CPU backend
   /// paired with DEVICE_GPU, or vice versa, is a caller error).
   /// @param numFloats Number of floats to allocate.
   Tensor(IComputeBackend* backend, DeviceType device, size_t numFloats)

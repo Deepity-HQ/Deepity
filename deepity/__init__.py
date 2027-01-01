@@ -1,5 +1,5 @@
 """pydeepity: Python bindings for Deepity, a predictive-coding neural
-network library. Import network classes (e.g. `FullPCN`, `SimplePCN`)
+network library. Import network classes (e.g. `GraphFullPCN`, `GraphSimplePCN`)
 and architecture building blocks (`Linear`, `ReLU`, `Convolution`, ...)
 directly from `deepity`."""
 
@@ -22,19 +22,8 @@ except PackageNotFoundError:
     # install step, so no dist-info metadata exists to read.
     __version__ = "0+unknown"
 
-# Networks
-from .SequentialPCN import SequentialPCN
-from .SimplePCN import SimplePCN
-from .ConvolutionalPCN import ConvolutionalPCN
-from .SimpleConvolutionalPCN import SimpleConvolutionalPCN
-from .GaussSeidelPCN import GaussSeidelPCN
-from .DKPPCN import DKPPCN
-from .FullPCN import FullPCN
-
-# Model files
-from ._export import export_onnx
-from ._serialization import load, read_card, read_tensors, resume, write_tensors
-from ._backend import dy as _dy
+# Tensor files
+from ._serialization import read_card, read_tensors, write_tensors
 
 # Architecture
 from .layer import (
@@ -103,21 +92,9 @@ __all__ = [
     "register_periodic",
     "register_settle",
     "register_precision",
-    "export_onnx",
     "read_card",
     "read_tensors",
     "write_tensors",
-    # Model files
-    "load",
-    "resume",
-    # Networks
-    "SequentialPCN",
-    "SimplePCN",
-    "ConvolutionalPCN",
-    "SimpleConvolutionalPCN",
-    "GaussSeidelPCN",
-    "DKPPCN",
-    "FullPCN",
 
     # Architecture
     "Layer",

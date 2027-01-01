@@ -42,18 +42,13 @@ count) when serving models from users.
 Deepity is a native C++ library with Python bindings. Security-relevant areas
 in particular include:
 
-- **Model / checkpoint deserialization** (`ModelIO.h` and related loading
-  code): loading a network's weights and architecture from a file is a
+- **Model / checkpoint deserialization** (`deepity/io/SafeTensors.h` and
+  related loading code): loading a network's weights and architecture from a file is a
   classic untrusted-input surface. If you can construct a file that causes
   out-of-bounds reads/writes, memory corruption, or arbitrary allocation
-  sizes when loaded via `ModelIO`, that's a security issue, not just a bug.
-- **Image loading** (`include/stb_image.h`): `stb_image` has a public history
-  of parser vulnerabilities in other projects that embed it. If you find a
-  malformed image that triggers a crash, out-of-bounds access, or memory
-  corruption when loaded through Deepity, please report it here rather than
-  upstream first, since our usage/integration may differ.
+  sizes when loaded, that's a security issue, not just a bug.
 - **Memory safety in the core library**: buffer overflows, use-after-free,
-  or misaligned access in `MemoryArena`, the layer implementations, or the
+  or misaligned access in `MemoryArena`, the graph runtime, or the
   SIMD micro-kernels, particularly anything reachable from Python-supplied
   array shapes/sizes via the `deepity` bindings.
 - **The Python bindings themselves** (`bindings/pybinding.cpp`): any way that

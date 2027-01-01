@@ -1,7 +1,6 @@
-"""The energy readout: numpy recomputation of its definition, legacy parity where the definitions coincide, and the refusals."""
+"""The energy readout: numpy recomputation of its definition, a fall during training, and the refusals."""
 import os
 import sys
-import tempfile
 
 import numpy as np
 
@@ -71,56 +70,6 @@ for label, cls in (("GraphSimplePCN", dp.GraphSimplePCN), ("GraphSequentialPCN",
     want = 0.5 * float(((hidden - mu_h) ** 2).sum() + ((y - mu_y) ** 2).sum())
     check(f"{label}: a zero start measures the error of zero beliefs ({got:.4f} vs {want:.4f})", abs(got - want) < 1e-3 * max(1.0, want))
 
-# legacy parity where the definitions coincide
-def legacy_parity(name, legacy, new, steps=4, T=3, method="train_step", setup=None):
-    setup(legacy, new.model.raw)
-    r = np.random.default_rng(1)
-    worst = 0.0
-    for _ in range(steps):
-        xb = r.standard_normal((B, 6)).astype(np.float32)
-        yb = r.standard_normal((B, 3)).astype(np.float32)
-        a = getattr(legacy, method)(xb.ravel(), yb.ravel(), T)
-        b = new.train_step(xb, yb, T)
-        worst = max(worst, abs(a - b) / max(1.0, abs(a)))
-    check(f"{name}: the energy matches the legacy class (max relative diff {worst:.1e})", worst < 1e-4)
-
-
-def seq_setup(legacy, raw):
-    for i in range(3):
-        raw.set_param(f"W{i}", np.array(legacy.layers[i].weights, dtype=np.float32))
-
-
-hp = dict(learning_rate=1e-2, inference_rate=0.1, lmbda=1e-3, precision_rate=5e-2)
-legacy_parity("SequentialPCN.train_step_with_projection", dp.SequentialPCN(*lin(), batch_size=B).configure(**hp),
-              dp.GraphSequentialPCN(*lin(), batch_size=B).configure(projection=True, **hp), method="train_step_with_projection", setup=seq_setup)
-
-
-def gs_setup(legacy, raw):
-    with tempfile.TemporaryDirectory() as tmp:
-        legacy.save(os.path.join(tmp, "gs.safetensors"))
-        tensors = {k: np.array(v) for k, v in dp.deepity.read_tensors(os.path.join(tmp, "gs.safetensors")).items()}
-    for i in range(3):
-        raw.set_param(f"W{i}", np.ascontiguousarray(tensors[f"layers.{i}.weight"], dtype=np.float32))
-        raw.set_param(f"b{i}", np.ascontiguousarray(tensors[f"layers.{i}.bias"], dtype=np.float32))
-        if i > 0:
-            raw.set_param(f"E{i}", np.ascontiguousarray(tensors[f"layers.{i}.E"], dtype=np.float32))
-
-
-hp = dict(learning_rate=1e-2, inference_rate=0.1, lmbda=1e-3)
-legacy_parity("GaussSeidelPCN", dp.GaussSeidelPCN(*lin(), batch_size=B).configure(**hp), dp.GraphGaussSeidelPCN(*lin(), batch_size=B).configure(**hp), setup=gs_setup)
-
-
-def full_setup(legacy, raw):
-    for i in range(3):
-        raw.set_param(f"W{i}", np.array(legacy.layers[i].weights, dtype=np.float32))
-        raw.set_param(f"b{i}", np.array(legacy.layers[i].biases, dtype=np.float32))
-    for k in (1, 2):
-        raw.set_param(f"Psi{k}", np.array(legacy.layers[k].psi, dtype=np.float32))
-
-
-hp = dict(learning_rate=5e-2, lmbda=1e-3)
-legacy_parity("FullPCN with no feedback step", dp.FullPCN(*lin(), batch_size=B).configure(seed=5, feedback_rate=0.0, **hp),
-              dp.GraphFullPCN(*lin(), batch_size=B).configure(feedback_rate=0.0, **hp), setup=full_setup)
 
 # every class reports a finite energy that falls while it learns
 X = np.array([[0, 0], [0, 1], [1, 0], [1, 1]], dtype=np.float32)

@@ -1,7 +1,7 @@
 """A slow NumPy interpreter for a Phase 0 spec. It exists to check that the spec vocabulary can say what
 the fixed C++ classes do, and to be the reference the real compiler is tested against later.
 
-It follows FullPCNetworkT's phase order step for step (see docs/design/graph-runtime.md, section 3.4):
+It follows the engine's phase order step for step (see docs/design/graph-runtime.md, section 3.4):
 clamp, project, settle, feedback, update, housekeeping. Arithmetic is float32.
 """
 from __future__ import annotations

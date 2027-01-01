@@ -1,4 +1,4 @@
-"""GraphGaussSeidelPCN against the legacy GaussSeidelPCN: same layers, same starting weights, same batches."""
+"""GraphGaussSeidelPCN: training, refusals, options, save and load."""
 import os
 import sys
 import tempfile
@@ -27,44 +27,8 @@ def layers(sizes, acts):
     return out
 
 
-def compare(name, sizes, acts, tol, projection=False, steps=12, B=4, T=4, **kw):
-    legacy = dp.GaussSeidelPCN(*layers(sizes, acts), batch_size=B).configure(**kw)
-    new = dp.GraphGaussSeidelPCN(*layers(sizes, acts), batch_size=B).configure(projection=projection, **kw)
-    raw = new.model.raw
-    with tempfile.TemporaryDirectory() as tmp:
-        legacy.save(os.path.join(tmp, "gs.safetensors"))
-        tensors = {k: np.array(v) for k, v in dp.deepity.read_tensors(os.path.join(tmp, "gs.safetensors")).items()}
-    for i in range(len(acts)):
-        raw.set_param(f"W{i}", np.ascontiguousarray(tensors[f"layers.{i}.weight"], dtype=np.float32))
-        raw.set_param(f"b{i}", np.ascontiguousarray(tensors[f"layers.{i}.bias"], dtype=np.float32))
-        if i > 0:
-            raw.set_param(f"E{i}", np.ascontiguousarray(tensors[f"layers.{i}.E"], dtype=np.float32))
-    method = legacy.train_step_with_projection if projection else legacy.train_step
-    rng = np.random.default_rng(1)
-    for _ in range(steps):
-        x = rng.standard_normal((B, sizes[0])).astype(np.float32)
-        y = rng.standard_normal((B, sizes[-1])).astype(np.float32)
-        if kw.get("use_cross_entropy"):
-            y = np.eye(sizes[-1], dtype=np.float32)[rng.integers(0, sizes[-1], B)]
-        method(x.ravel(), y.ravel(), T)
-        new.train_step(x, y, T)
-    diff = max(np.abs(np.array(legacy.layers[i].weights).ravel() - raw.get_param(f"W{i}")).max() for i in range(len(acts)))
-    check(f"{name}: weights match the legacy GaussSeidelPCN (max diff {diff:.1e})", diff < tol)
-    out = np.abs(np.asarray(legacy.predict(x, T)).reshape(B, -1) - new.predict(x)).max()
-    check(f"{name}: predictions match (max diff {out:.1e})", out < tol * 10)
-
-
 S, A = [6, 8, 8, 3], ["tanh", "tanh", "linear"]
 HP = dict(learning_rate=5e-2, inference_rate=0.1, lmbda=1e-3)
-compare("zero start, SGD", S, A, 1e-5, **HP)
-compare("zero start, one step", S, A, 1e-5, T=1, **HP)
-compare("projection, SGD", S, A, 1e-5, projection=True, **HP)
-compare("zero start, AdamW", S, A, 5e-4, optimizer="ADAMW", **{**HP, "learning_rate": 2e-3})
-compare("projection, AdamW", S, A, 5e-4, projection=True, optimizer="ADAMW", **{**HP, "learning_rate": 2e-3})
-compare("zero start, relu", S, ["relu", "relu", "linear"], 1e-5, **HP)
-compare("zero start, cross-entropy", S, A, 1e-5, use_cross_entropy=True, **HP)
-compare("zero start, weight centering", S, A, 1e-5, center_weights=True, **HP)
-compare("zero start, one hidden layer", [6, 8, 3], ["tanh", "linear"], 1e-5, **HP)
 
 net = dp.GraphGaussSeidelPCN(dp.Linear(2, 16), dp.TanH(), dp.Linear(16, 1), batch_size=4)
 try:

@@ -187,11 +187,6 @@ void CUDABackend::ActivationInto(ActivationType type, float* dst, const float* s
   CHECK_CUDA_LAUNCH();
 }
 
-void CUDABackend::ActivationDerivative(ActivationType type, float* buf, size_t n,
-                                       bool activated) noexcept
-{
-  ActivationDerivativeInto(type, buf, buf, n);
-}
 
 void CUDABackend::ActivationDerivativeInto(ActivationType type, float* dst, const float* src,
                                            size_t n) noexcept

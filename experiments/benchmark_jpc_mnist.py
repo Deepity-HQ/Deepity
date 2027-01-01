@@ -4,8 +4,7 @@ SAME real MNIST task, architecture, and hyperparameters as
 examples/mnist.py's own Deepity benchmark (784-512-512-10, batch=250,
 T=20 settling steps, 100 epochs, ADAMW, lr=0.00373 decaying 0.94/epoch,
 forward-projection weight init in [-0.3, 0.3]) -- a direct wall-clock and
-accuracy comparison point, not a synthetic-data throughput probe (see
-benchmark_jpc.py for that).
+accuracy comparison point, not a synthetic-data throughput probe.
 
 Matched to Deepity's TRAINING protocol exactly: jpc.make_pc_step's
 settling phase clamps both input AND output while relaxing hidden
@@ -91,9 +90,7 @@ def load_full_mnist():
 def build_model(key):
     # Edge0 (784->512): identity activation. Edges 1,2: sigmoid. Matches
     # Deepity's own SimplePCN(Linear(784,512), Linear(512,512), Sigmoid(),
-    # Linear(512,10), Sigmoid()) layer-list convention exactly (see
-    # benchmark_jpc.py's docstring/build_model for the same pattern on a
-    # different architecture).
+    # Linear(512,10), Sigmoid()) layer-list convention exactly.
     depth = len(LAYER_SIZES) - 1
     subkeys = jr.split(key, depth)
     layers = []

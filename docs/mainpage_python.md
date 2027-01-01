@@ -10,17 +10,16 @@ For the underlying C++ API, see the [main Deepity documentation](../index.html).
 For install/build instructions, see the
 [GitHub README](https://github.com/Deepity-HQ/Deepity#readme).
 
-For networks built from objects, see [Building a network with Graph](graph-model.md).
-
 @section py_quickstart Quick Start
 
 ```python
 import numpy as np
 import deepity as dy
 
-net = dy.FullPCN(
+net = dy.GraphFullPCN(
     dy.Linear(2, 32), dy.ReLU(),
     dy.Linear(32, 1),
+    batch_size=4,
 ).configure(learning_rate=1e-3)
 
 X = np.array([[0, 0], [0, 1], [1, 0], [1, 1]], dtype=np.float32)
@@ -34,21 +33,24 @@ print(net.predict(X, inference_steps=150))
 
 @section py_networks Networks
 
-Each class wraps a templated C++ network and exposes a common
-`configure()` / `train_step()` / `predict()` / `fit()` surface:
+Each class compiles a graph and exposes a common `configure()` / `train_step()` / `predict()` /
+`fit()` surface. `Graph` itself is the general builder.
 
-- @ref deepity.SequentialPCN.SequentialPCN "SequentialPCN": plain, no precision weighting
-- @ref deepity.SimplePCN.SimplePCN "SimplePCN": precision-weighted
-- @ref deepity.ConvolutionalPCN.ConvolutionalPCN "ConvolutionalPCN" / @ref deepity.SimpleConvolutionalPCN.SimpleConvolutionalPCN "SimpleConvolutionalPCN": convolutional
-- @ref deepity.GaussSeidelPCN.GaussSeidelPCN "GaussSeidelPCN": sequential layer sweeps
-- @ref deepity.DKPPCN.DKPPCN "DKPPCN": Direct Kolen-Pollack feedback alignment
-- @ref deepity.FullPCN.FullPCN "FullPCN": DKPPCN plus opt-in muPC scaling, residual
-  connections, iPC, ePC, momentum, and cross-entropy, every extra OFF
-  by default
+- @ref deepity.graph.Graph "Graph": the general builder, see [Building a network with Graph](graph-model.md)
+- @ref deepity.GraphFullPCN.GraphFullPCN "GraphFullPCN": direct feedback plus opt-in muPC scaling,
+  residual connections, iPC, ePC, momentum and cross-entropy, every extra OFF by default
+- @ref deepity.GraphSimplePCN.GraphSimplePCN "GraphSimplePCN": plain Gaussian energy, no feedback weights
+- @ref deepity.GraphSequentialPCN.GraphSequentialPCN "GraphSequentialPCN": sequential layer updates
+- @ref deepity.GraphDKPPCN.GraphDKPPCN "GraphDKPPCN": Direct Kolen-Pollack feedback with a feedback step before settling
+- @ref deepity.GraphGaussSeidelPCN.GraphGaussSeidelPCN "GraphGaussSeidelPCN": sequential layer sweeps
+- @ref deepity.GraphConvolutionalPCN.GraphConvolutionalPCN "GraphConvolutionalPCN" /
+  @ref deepity.GraphSimpleConvolutionalPCN.GraphSimpleConvolutionalPCN "GraphSimpleConvolutionalPCN": convolutional
+
+Saved models load with `GraphNetwork.load(path, batch_size, device)`.
 
 @section py_layers Architecture Building Blocks
 
-Passed positionally to a network's constructor to describe its
+Passed positionally to a layer-list network's constructor to describe its
 architecture:
 
 - @ref deepity.layer.Linear "Linear": a weighted layer

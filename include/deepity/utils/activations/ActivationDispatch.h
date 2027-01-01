@@ -43,18 +43,10 @@ static inline void hardTanh(float*, size_t) noexcept;
 
 /// @brief See Relu.h.
 static inline void dRelu(float*, size_t, bool) noexcept;
-/// @brief See Gelu.h.
-static inline void dGelu(float*, size_t, bool) noexcept;
 /// @brief See Sigmoid.h.
 static inline void dSigmoid(float*, size_t, bool) noexcept;
-/// @brief See Sigmoid.h.
-static inline void d_eSigmoid(float*, size_t, bool) noexcept;
 /// @brief See Tanh.h.
 static inline void dTanh(float*, size_t, bool) noexcept;
-/// @brief See Linear.h.
-static inline void dLinear(float*, size_t, bool) noexcept;
-/// @brief See HardTanh.h.
-static inline void dHardTanh(float*, size_t, bool) noexcept;
 
 /// @brief See Relu.h.
 static inline void dReluInto(float* RESTRICT, const float* RESTRICT, size_t) noexcept;
@@ -97,32 +89,6 @@ static inline ActivationFn To_Fn(ActivationType type)
   }
 }
 
-/// @brief Maps an ActivationType (a derivative variant, e.g. dRELU)
-/// to its concrete function pointer.
-/// @return nullptr for ActivationType::NONE or an unrecognized value.
-static inline DerivativeFn To_dFn(ActivationType dType)
-{
-  switch (dType)
-  {
-  case ActivationType::dRELU:
-    return dRelu;
-  case ActivationType::dGELU:
-    return dGelu;
-  case ActivationType::dSIGMOID:
-    return dSigmoid;
-  case ActivationType::d_eSIGMOID:
-    return d_eSigmoid;
-  case ActivationType::dTANH:
-    return dTanh;
-  case ActivationType::dLINEAR:
-    return dLinear;
-  case ActivationType::dHARD_TANH:
-    return dHardTanh;
-  case ActivationType::NONE:
-  default:
-    return nullptr;
-  }
-}
 
 /// @brief Dispatches to the two-buffer (dst, src, n) derivative
 /// variant for the given activation type, see DerivativeFn2.
@@ -150,50 +116,7 @@ static inline DerivativeFn2 To_dFn2(ActivationType dType)
   }
 }
 
-/// @brief Reverse lookup of To_Fn(): maps a function pointer back to
-/// its ActivationType, by identity comparison against every known
-/// activation function.
-/// @return ActivationType::NONE if fn doesn't match any known activation.
-static inline ActivationType To_AType(ActivationFn fn)
-{
-  if (fn == relu)
-    return ActivationType::RELU;
-  if (fn == gelu)
-    return ActivationType::GELU;
-  if (fn == sigmoid)
-    return ActivationType::SIGMOID;
-  if (fn == e_sigmoid)
-    return ActivationType::eSIGMOID;
-  if (fn == tanh)
-    return ActivationType::TANH;
-  if (fn == linear)
-    return ActivationType::LINEAR;
-  if (fn == hardTanh)
-    return ActivationType::HARD_TANH;
-  return ActivationType::NONE;
-}
 
-/// @brief Same as the ActivationFn overload above, for derivative
-/// function pointers.
-/// @return ActivationType::NONE if dfn doesn't match any known derivative.
-static inline ActivationType To_AType(DerivativeFn dfn)
-{
-  if (dfn == dRelu)
-    return ActivationType::dRELU;
-  if (dfn == dGelu)
-    return ActivationType::dGELU;
-  if (dfn == dSigmoid)
-    return ActivationType::dSIGMOID;
-  if (dfn == d_eSigmoid)
-    return ActivationType::d_eSIGMOID;
-  if (dfn == dTanh)
-    return ActivationType::dTANH;
-  if (dfn == dLinear)
-    return ActivationType::dLINEAR;
-  if (dfn == dHardTanh)
-    return ActivationType::dHARD_TANH;
-  return ActivationType::NONE;
-}
 
 /// @brief Maps a forward ActivationType to its derivative-flavored
 /// counterpart (e.g. TANH -> dTANH). The single canonical version of

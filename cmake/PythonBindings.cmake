@@ -6,11 +6,8 @@
 if(DEEPITY_BUILD_PYTHON_BINDINGS AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
     nanobind_add_module(deepity_ext
         bindings/pybinding.cpp
-        bindings/AttentionBindings.cpp
         bindings/GraphBindings.cpp
         bindings/GraphExtension.cpp
-        bindings/LayerBindings.cpp
-        bindings/NetworkBindings.cpp
         bindings/QuantFormatBindings.cpp
         bindings/UtilityBindings.cpp
     )
@@ -33,10 +30,6 @@ if(DEEPITY_BUILD_PYTHON_BINDINGS AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
     set_target_properties(deepity_ext PROPERTIES
         INTERPROCEDURAL_OPTIMIZATION_RELEASE ${DEEPITY_IPO_SUPPORTED}
     )
-
-    if(WIN32)
-        target_compile_definitions(deepity_ext PRIVATE NOMINMAX)
-    endif()
 
     set_target_properties(deepity_ext PROPERTIES
         PREFIX ""
@@ -82,7 +75,7 @@ if(DEEPITY_BUILD_PYTHON_BINDINGS AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
     endif()
 
     # COMPONENT python_runtime -- pyproject.toml's install.components limits
-    # the wheel to this component, since FetchContent deps (oneDNN, SLEEF,
+    # the wheel to this component, since FetchContent deps (SLEEF,
     # benchmark, ...) register their own install() rules with no COMPONENT,
     # and those static libs/headers/docs have no business in a Python wheel.
     install(TARGETS deepity_ext

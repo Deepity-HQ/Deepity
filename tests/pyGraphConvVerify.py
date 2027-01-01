@@ -1,5 +1,4 @@
-"""Convolution edges in the graph runtime: the C++ model against the NumPy interpreter, against the library's
-SimpleConvolutionalPCN, the refusals, and a trainable file that resumes."""
+"""Convolution edges in the graph runtime: the C++ model against the NumPy interpreter, the refusals, and a trainable file that resumes."""
 import os
 import sys
 import tempfile
@@ -70,34 +69,6 @@ run_case("max pooling with relu into a dense head",
          cases.conv_spec(SHAPE, [(4, 3, 1, 1, "relu", 2), (4, 3, 1, 1, "relu", 3)], head=(5, "linear"), stale_update=False), 3, 2)
 run_case("max pooling at batch 1", cases.conv_spec(SHAPE, POOLED, stale_update=False), 1, 2)
 run_case("iPC", {**cases.conv_spec(SHAPE, TWO, stale_update=False), "settle": {"ipc": True, "epc": False}}, 4, 2)
-
-
-def legacy_case(opt, method, zero_start, B=4, T=3, steps=20):
-    net = dp.SimpleConvolutionalPCN(dp.Convolution(4, 3, 3, 1, 1, 1, 1), dp.TanH(), dp.Convolution(3, 3, 3, 2, 2, 1, 1),
-                                    input_shape=SHAPE, batch_size=B)
-    net.configure(learning_rate=1e-2, inference_rate=0.1, lmbda=1e-3, optimizer=opt.upper())
-    model = dy.GraphModel(cases.conv_spec(SHAPE, TWO, opt=opt, zero_start=zero_start), B)
-    init = np.random.default_rng(7)
-    for i in range(2):
-        w = init.normal(scale=0.4, size=np.array(net.layers[i].weights).shape).astype(np.float32)
-        b = init.normal(scale=0.1, size=np.array(net.layers[i].biases).shape).astype(np.float32)
-        net.layers[i].set_weights(w)
-        net.layers[i].set_biases(b)
-        model.set_param(f"W{i}", w.ravel())
-        model.set_param(f"b{i}", b)
-    rng = np.random.default_rng(1)
-    for _ in range(steps):
-        x = rng.normal(size=(B, 72)).astype(np.float32)
-        y = rng.normal(size=(B, 27)).astype(np.float32)
-        getattr(net, method)(x.ravel(), y.ravel(), T)
-        model.train_step(x, y, T)
-    diff = max(float(np.abs(np.array(net.layers[i].weights).ravel() - model.get_param(f"W{i}")).max()) for i in range(2))
-    check(f"SimpleConvolutionalPCN.{method}, {opt}: the graph matches it (max diff {diff:.1e})", diff < (1e-4 if opt == "adamw" else 1e-5))
-
-
-for opt in ("sgd", "adamw"):
-    legacy_case(opt, "train_step", True)
-    legacy_case(opt, "train_step_with_projection", False)
 
 
 def refused(name, spec, text):

@@ -1,4 +1,4 @@
-"""Model cards, `deepity inspect`, `deepity convert` and the conversions behind them.
+"""`deepity inspect`, `deepity convert` and the conversions behind them.
 
   OMP_WAIT_POLICY=PASSIVE GOMP_SPINCOUNT=0 uv run python tests/pyCliVerify.py
 """
@@ -32,35 +32,16 @@ def run(*args):
     return code, out.getvalue(), err.getvalue()
 
 
-x = np.random.default_rng(0).standard_normal((8, 12)).astype(np.float32)
+rng = np.random.default_rng(0)
+tensors = {"layers.0.weight": rng.standard_normal((10, 12)).astype(np.float32), "layers.0.bias": rng.standard_normal(10).astype(np.float32),
+           "layers.1.weight": rng.standard_normal((4, 10)).astype(np.float32)}
 with tempfile.TemporaryDirectory() as tmp:
-    net = dp.FullPCN(dp.Linear(12, 10), dp.ReLU(), dp.Linear(10, 4), batch_size=8).configure(learning_rate=1e-3)
-    net.card = {"license": "MIT", "description": "tiny test net", "metrics": {"acc": 0.5}}
     path = os.path.join(tmp, "m.safetensors")
-    net.save(path)
-
-    print("--- model card ---")
-    check(dp.read_card(path)["license"] == "MIT", "card is stored and read back")
-    again = dp.load(path)
-    check(again.card == net.card, "deepity.load restores the card")
-    again.save(os.path.join(tmp, "again.safetensors"))
-    check(dp.read_card(os.path.join(tmp, "again.safetensors")) == net.card, "a re-save keeps the card")
-    net.card = None
-    net.save(os.path.join(tmp, "nocard.safetensors"))
-    check(dp.read_card(os.path.join(tmp, "nocard.safetensors")) == {}, "no card means an empty card")
-    for bad, what in (({"x": object()}, "non-JSON card"), ({"x": "a" * 70000}, "oversized card"), ("text", "non-dict card")):
-        net.card = bad  # type: ignore[assignment]
-        try:
-            net.save(os.path.join(tmp, "bad.safetensors"))
-            check(False, f"{what} is rejected")
-        except (TypeError, ValueError):
-            check(True, f"{what} is rejected")
-    net.card = {"license": "MIT"}
+    dp.write_tensors(path, tensors, {"origin": "test"})
 
     print("--- inspect ---")
     code, out, _ = run("inspect", path)
-    check(code == 0 and "FullPCN" in out and "layers.0.weight" in out and "verified" in out, "inspect prints network, tensors and hash status")
-    check("license" in out and "MIT" in out, "inspect prints the card")
+    check(code == 0 and "layers.0.weight" in out and "verified" in out, "inspect prints tensors and hash status")
     code, out, _ = run("inspect", path, "--json")
     info = json.loads(out)
     check(code == 0 and info["format"] == "safetensors" and info["tensor_count"] == len(info["tensors"]), "inspect --json is valid JSON")
@@ -73,16 +54,17 @@ with tempfile.TemporaryDirectory() as tmp:
     check(run("inspect", os.path.join(tmp, "corrupt.safetensors"), "--no-verify")[0] == 0, "--no-verify skips the hash")
     proc = subprocess.run([sys.executable, "-m", "deepity", "inspect", path], capture_output=True, text=True,
                           env={**os.environ, "OMP_WAIT_POLICY": "PASSIVE", "GOMP_SPINCOUNT": "0"})
-    check(proc.returncode == 0 and "FullPCN" in proc.stdout, "python -m deepity works")
+    check(proc.returncode == 0 and "layers.0.weight" in proc.stdout, "python -m deepity works")
 
     print("--- convert ---")
     index = os.path.join(tmp, "s.safetensors.index.json")
     check(run("convert", path, index, "--max-shard-size", "300")[0] == 0, "convert to a shard set")
     check(len([f for f in os.listdir(tmp) if f.startswith("s-")]) > 1, "the shard set has several files")
-    check(np.array_equal(dp.load(index).predict(x), dp.load(path).predict(x)), "the sharded copy predicts identically")
+    same = lambda a, b: a.keys() == b.keys() and all(np.array_equal(a[k], b[k]) for k in a)
+    check(same(dp.read_tensors(index), dp.read_tensors(path)), "the sharded copy holds identical tensors")
     merged = os.path.join(tmp, "merged.safetensors")
-    check(run("convert", index, merged)[0] == 0 and np.array_equal(dp.load(merged).predict(x), dp.load(path).predict(x)), "a shard set merges back")
-    check(dp.read_card(merged) == dp.read_card(path) and dp.read_card(path)["license"] == "MIT", "conversion keeps the metadata")
+    check(run("convert", index, merged)[0] == 0 and same(dp.read_tensors(merged), dp.read_tensors(path)), "a shard set merges back")
+    check(run("inspect", merged, "--json")[1].count('"origin"') == 1, "conversion keeps the metadata")
     check(run("convert", path, os.path.join(tmp, "p.safetensors"), "--max-shard-size", "1MB")[0] == 1, "a shard size without an index destination is an error")
 
     print("--- sizes ---")

@@ -23,21 +23,9 @@ function(deepity_add_test name source)
 endfunction()
 
 if(DEEPITY_BUILD_TESTS)
-    # Google Benchmark executables have no pass/fail, so none of them is registered with ctest.
-    if(DEEPITY_BUILD_BENCHMARKS)
-        deepity_add_test(ActivationBenchmark tests/tActivations.cpp LINK benchmark::benchmark)
-        deepity_add_test(GflopsBenchmark tests/tGflopsBenchmark.cpp LINK benchmark::benchmark)
-        deepity_add_test(ReadmeBenchmark tests/tReadme.cpp LINK benchmark::benchmark)
-    endif()
-    deepity_add_test(PCNBenchmark tests/tBenchmark.cpp)
-
     # Deleted checks are found with `git log --diff-filter=D -- tests/`.
-    deepity_add_test(ConvDiagnose tests/tConvDiagnose.cpp CTEST)
-    deepity_add_test(WeightCenteringVerify tests/tWeightCenteringVerify.cpp CTEST)
     deepity_add_test(GraphModelAllocVerify tests/tGraphModelAllocVerify.cpp CTEST)
     deepity_add_test(GraphModelRegistryVerify tests/tGraphModelRegistryVerify.cpp CTEST)
-    deepity_add_test(ModelIOVerify tests/tModelIOVerify.cpp CTEST)
-    deepity_add_test(BidirectionalPCVerify tests/tBidirectionalPCVerify.cpp CTEST)
     deepity_add_test(SafeTensorsVerify tests/tSafeTensorsVerify.cpp CTEST
         DEFS DEEPITY_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/data")
     deepity_add_test(FormatFuzz tests/tFormatFuzz.cpp CTEST)
@@ -66,30 +54,16 @@ if(DEEPITY_BUILD_TESTS)
         endif()
     endif()
 
-    # These call CreateBackend(DEVICE_GPU), which throws in a build without CUDA. Tests that cast to
-    # the concrete CUDABackend link DeepityCUDA, and its cublas_v2.h needs the toolkit directly.
+    # These call CreateBackend(DEVICE_GPU), which throws in a build without CUDA.
     if(DEEPITY_CUDA_ENABLED)
-        set(DEEPITY_CUDA_DIRECT DeepityCUDA CUDA::cublas CUDA::cudart)
         deepity_add_test(CUDALaunchErrorVerify tests/tCUDALaunchErrorVerify.cpp LINK CUDA::cudart)
         deepity_add_test(CUDAErrorPropagationVerify tests/tCUDAErrorPropagationVerify.cpp CTEST)
         deepity_add_test(CUDAIntRoundtripVerify tests/tCUDAIntRoundtripVerify.cpp)
         deepity_add_test(CUDAIncrementCounterVerify tests/tCUDAIncrementCounterVerify.cpp LINK CUDA::cudart)
         deepity_add_test(CUDAIncrementCounterSyncVerify tests/tCUDAIncrementCounterSyncVerify.cpp LINK CUDA::cudart)
         deepity_add_test(MatMulLargeAsymmetricVerify tests/tMatMulLargeAsymmetricVerify.cpp)
-        deepity_add_test(FullPCNetworkTCudaVerify tests/tFullPCNetworkTCudaVerify.cpp)
-        deepity_add_test(FullPCNetworkTModelIOCudaVerify tests/tFullPCNetworkTModelIOCudaVerify.cpp)
-        deepity_add_test(FullConvPCNetworkModelIOCudaVerify tests/tFullConvPCNetworkModelIOCudaVerify.cpp)
-        deepity_add_test(DirectKPBatchedGPUVerify tests/tDirectKPBatchedGPUVerify.cpp)
-        deepity_add_test(DirectKPPCNetworkDepthScalingVsBP tests/tDirectKPPCNetworkDepthScalingVsBP.cpp
-            LINK ${DEEPITY_CUDA_DIRECT})
         deepity_add_test(CUDARandomizeVerify tests/tCUDARandomizeVerify.cpp)
-        deepity_add_test(CUDARandomizeBenchmark tests/tCUDARandomizeBenchmark.cpp LINK ${DEEPITY_CUDA_DIRECT})
-        deepity_add_test(CUDABatchedGemmDepthScaling tests/tCUDABatchedGemmDepthScaling.cpp
-            LINK ${DEEPITY_CUDA_DIRECT})
     endif()
-
-    deepity_add_test(DiscriminativeNetworkProfile tests/tDiscriminativeNetworkProfile.cpp)
-    deepity_add_test(SimpleNetworkProfile tests/tSimpleNetworkProfile.cpp)
 
     get_property(DEEPITY_TEST_TARGETS GLOBAL PROPERTY DEEPITY_TEST_TARGETS)
     foreach(DEEPITY_TEST_TARGET ${DEEPITY_TEST_TARGETS})
