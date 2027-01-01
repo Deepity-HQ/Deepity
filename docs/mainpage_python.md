@@ -10,6 +10,8 @@ For the underlying C++ API, see the [main Deepity documentation](../index.html).
 For install/build instructions, see the
 [GitHub README](https://github.com/Deepity-HQ/Deepity#readme).
 
+For networks built from objects, see [Building a network with Graph](graph-model.md).
+
 @section py_quickstart Quick Start
 
 ```python

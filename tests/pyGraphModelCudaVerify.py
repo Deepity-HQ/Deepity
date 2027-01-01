@@ -69,6 +69,9 @@ def compare_once(name, spec, B, T, steps):
     out = spec["states"][-1]["width"]
     d = float(np.abs(models[0].predict(x, out) - models[1].predict(x, out)).max())
     check(f"{name}: predictions (max diff {d:.1e})", d < TOL)
+    if spec.get("energy"):
+        e = [m.energy() for m in models]
+        check(f"{name}: CPU and GPU energy ({e[0]:.4f} vs {e[1]:.4f})", abs(e[0] - e[1]) < 1e-3 * max(1.0, abs(e[0])))
 
 
 S, A = [6, 8, 8, 3], ["tanh", "tanh", "linear"]
@@ -93,6 +96,77 @@ compare("a residual convolution", cases.conv_spec((2, 6, 6), [(4, 3, 1, 1, "tanh
 compare("max pooling", cases.conv_spec((2, 6, 6), [(4, 3, 1, 1, "tanh", 2), (3, 3, 1, 1, "linear")], opt="adamw", lr=1e-3, stale_update=False), 4, 2)
 compare("max pooling with relu into a dense head",
         cases.conv_spec((2, 6, 6), [(4, 3, 1, 1, "relu", 2), (4, 3, 1, 1, "relu", 3)], head=(5, "linear"), stale_update=False), 3, 2)
+def objects(mu_pc=False, momentum=None, center=False, optimizer=None):
+    g = dp.Graph(inference_rate=0.1)
+    states = [g.input(6), g.hidden(8, "tanh"), g.hidden(8, "tanh"), g.output(3)]
+    for a, b in zip(states, states[1:]):
+        g.connect(a, b)
+    if mu_pc:
+        g.mu_pc()
+    if momentum:
+        g.momentum(momentum)
+    if center:
+        g.center_weights()
+    g.feedback(states[-1], rate=1e-2)
+    return g.to_spec(optimizer or dp.SGD(lr=1e-2, decay=1e-3))
+
+
+compare("muPC scaling", objects(mu_pc=True), 4, 2)
+compare("muPC scaling, AdamW", objects(mu_pc=True, optimizer=dp.AdamW(lr=1e-3, decay=1e-3)), 4, 2)
+compare("momentum settling", objects(momentum=0.8), 4, 3)
+compare("weight centering", objects(center=True), 4, 2)
+def belief_activation(optimizer):
+    g = dp.Graph(inference_rate=0.1)
+    states = [g.input(6), g.hidden(8, "tanh", belief_act=True), g.hidden(8, "relu", belief_act=True), g.output(3)]
+    for a, b in zip(states, states[1:]):
+        g.connect(a, b)
+    g.start_from_zero()
+    g.update_from_last_step()
+    return g.to_spec(optimizer)
+
+
+compare("belief activation (SimplePCN)", belief_activation(dp.SGD(lr=1e-2, decay=1e-3)), 4, 3)
+compare("belief activation, AdamW", belief_activation(dp.AdamW(lr=1e-3, decay=1e-3)), 4, 3)
+def dkp(optimizer, rule, psi_decay):
+    g = dp.Graph(inference_rate=0.1)
+    states = [g.input(6), g.hidden(8, "tanh"), g.hidden(8, "tanh"), g.output(3)]
+    for a, b in zip(states, states[1:]):
+        g.connect(a, b)
+    g.feedback(states[-1], rate=1e-2, target=rule, before_settle=True, decay=psi_decay, step_decay=0.0)
+    return g.to_spec(optimizer)
+
+
+compare("direct Kolen-Pollack feedback with Psi decay", dkp(dp.SGD(lr=1e-2, decay=1e-3), "hebbian", 1e-3), 4, 2)
+compare("direct feedback propagation", dkp(dp.AdamW(lr=1e-3, decay=1e-3), "chain", 0.0), 4, 2)
+def feedback_alignment(optimizer):
+    g = dp.Graph(inference_rate=0.1)
+    states = [g.input(6), g.hidden(8, "tanh"), g.hidden(8, "tanh"), g.output(3)]
+    for i, (a, b) in enumerate(zip(states, states[1:])):
+        g.connect(a, b, random_feedback=i > 0)
+    g.start_from_zero()
+    g.update_from_fresh_errors()
+    return g.to_spec(optimizer)
+
+
+compare("random feedback matrices (GaussSeidelPCN)", feedback_alignment(dp.SGD(lr=1e-2, decay=1e-3)), 4, 3)
+compare("random feedback matrices, AdamW", feedback_alignment(dp.AdamW(lr=1e-3, decay=1e-3)), 4, 3)
+def conv_precision(optimizer):
+    g = dp.Graph(inference_rate=0.1)
+    x = g.input(2 * 6 * 6)
+    h = g.hidden(4 * 6 * 6, "tanh", precision=5e-2, precision_order="after_refresh")
+    y = g.output(3 * 3 * 3)
+    g.conv(x, h, shape=(2, 6, 6), kernel=3, out_channels=4, padding=1)
+    g.conv(h, y, shape=(4, 6, 6), kernel=(3, 3), out_channels=3, stride=2, padding=1)
+    g.start_from_zero()
+    g.update_from_last_step()
+    g.center_weights()
+    return g.to_spec(optimizer)
+
+
+compare("convolution with refreshed precision and centering", conv_precision(dp.SGD(lr=1e-2, decay=1e-3)), 4, 3)
+compare("energy readout", {**cases.fullpcn_spec(S, A, fl=1e-2), "energy": True}, 4, 2)
+compare("energy readout with precision and a zero start", {**cases.discriminative_spec(S, A, order="after_weights", zero_start=True), "energy": True}, 4, 3)
+compare("energy readout on convolutions", {**cases.conv_spec((2, 6, 6), [(4, 3, 1, 1, "tanh"), (3, 3, 2, 1, "linear")], stale_update=True), "energy": True}, 4, 2)
 DIAMOND = [("x", 5, "linear"), ("a", 6, "tanh"), ("b", 6, "tanh"), ("c", 7, "tanh"), ("y", 3, "linear")]
 compare("diamond graph", cases.graph_spec(DIAMOND, [("x", "a"), ("x", "b"), ("a", "c"), ("b", "c"), ("c", "y")], opt="adamw", lr=1e-3), 4, 2)
 

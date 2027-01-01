@@ -58,7 +58,7 @@ def fullpcn_spec(
     for i in range(n):
         params[f"Psi{i}"] = [sizes[i], sizes[-1]]
         rules.append({"kind": "psi", "param": f"Psi{i}", "state": names[i], "target": {"kind": "hebbian", "source": "y"},
-                      "opt": {"kind": psi_opt, "lr": "fl", "decay": "decay"}})
+                      "opt": {"kind": psi_opt, "lr": "fl", **({} if psi_opt == "sgd" else {"decay": "decay"})}})
     return {"scalars": {"lr": lr, "ir": ir, "fl": fl, "decay": decay}, "states": states, "edges": edges,
             "params": params, "rules": rules, "periodic": [], "settle": {"ipc": ipc, "epc": epc},
             "compat": {"stale_input_pre": True}}
@@ -146,7 +146,7 @@ def graph_spec(
         for name, w, _ in states[1:-1]:
             params[f"Psi_{name}"] = [w, width[term]]
             rules.append({"kind": "psi", "param": f"Psi_{name}", "state": name, "target": {"kind": "hebbian", "source": term},
-                          "opt": {"kind": "sgd", "lr": "fl", "decay": "decay"}})
+                          "opt": {"kind": "sgd", "lr": "fl"}})
     return {"scalars": {"lr": lr, "ir": ir, "fl": fl, "decay": decay}, "states": spec_states, "edges": spec_edges,
             "params": params, "rules": rules, "periodic": [], "settle": {"ipc": ipc, "epc": False},
             "compat": {"stale_input_pre": True}}

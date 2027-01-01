@@ -51,6 +51,21 @@ from .layer import (
 # Backend
 from ._backend import dy
 
+# Graph model: networks built from State/Edge objects (docs/graph-model.md)
+from .graph import Graph, Model as GraphNetwork, SGD, Adam, AdamW
+from .GraphConvolutionalPCN import GraphConvolutionalPCN
+from .GraphDKPPCN import GraphDKPPCN
+from .GraphFullPCN import GraphFullPCN
+from .GraphGaussSeidelPCN import GraphGaussSeidelPCN
+from .GraphSimpleConvolutionalPCN import GraphSimpleConvolutionalPCN
+from .GraphSequentialPCN import GraphSequentialPCN
+from .GraphSimplePCN import GraphSimplePCN
+GraphModel = dy.GraphModel
+register_optimizer = dy.register_optimizer
+register_periodic = dy.register_periodic
+register_settle = dy.register_settle
+register_precision = dy.register_precision
+
 # Backend utilities
 StreamAlignedBatcher = dy.StreamAlignedBatcher
 
@@ -71,6 +86,23 @@ dsigmoid = dy.dsigmoid
 
 
 __all__ = [
+    "GraphConvolutionalPCN",
+    "GraphDKPPCN",
+    "GraphFullPCN",
+    "GraphGaussSeidelPCN",
+    "GraphSimpleConvolutionalPCN",
+    "GraphSequentialPCN",
+    "GraphSimplePCN",
+    "Graph",
+    "GraphNetwork",
+    "SGD",
+    "Adam",
+    "AdamW",
+    "GraphModel",
+    "register_optimizer",
+    "register_periodic",
+    "register_settle",
+    "register_precision",
     "export_onnx",
     "read_card",
     "read_tensors",

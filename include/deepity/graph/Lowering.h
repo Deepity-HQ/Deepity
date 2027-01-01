@@ -113,6 +113,8 @@ struct Gradient
   /// A convolution weight gradient (`a` is the input, `b` the local error) or the per-channel bias one.
   bool convFilter = false, convBias = false;
   ConvGeom geom;
+  /// muPC edge scale, applied to a dense weight gradient only.
+  float scale = 1.0f;
 };
 
 /// @brief One parameter handed to an optimizer. `fuse` asks it to add the gradient straight into the
@@ -216,4 +218,8 @@ private:
 };
 
 void RegisterBuiltinRules(Registry& registry);
+
+/// Emits, into `phase`, the ops that sum the step's energy into the scalar `out` (see
+/// GraphModel::Energy()). `ones` is a vector of ones at least as wide as the widest state.
+void LowerEnergy(Builder& b, Phase phase, float* out, float* ones);
 } // namespace Deep::graph

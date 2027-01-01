@@ -54,17 +54,19 @@ json GraphJson(const GraphSpec& s)
                   {"act", (int)st.act}, {"ce", st.crossEntropy}};
     if (!st.precision.kind.empty())
       state["precision"] = {{"kind", st.precision.kind}, {"rate", st.precision.rate}, {"order", st.precision.order}};
+    if (st.beliefAct)
+      state["belief_act"] = true;
     if (st.pool.kH > 0)
       state["pool"] = {{"k_h", st.pool.kH}, {"k_w", st.pool.kW}, {"stride_h", st.pool.strideH}, {"stride_w", st.pool.strideW}};
     states.push_back(state);
   }
   for (const EdgeSpec& e : s.edges)
-    edges.push_back({{"src", e.src}, {"dst", e.dst}, {"W", e.W}, {"b", e.b}, {"residual", e.residual}, {"temporal", e.temporal},
+    edges.push_back({{"src", e.src}, {"dst", e.dst}, {"W", e.W}, {"b", e.b}, {"residual", e.residual}, {"temporal", e.temporal}, {"scale", e.scale}, {"back", e.back},
                      {"conv", {{"in_c", e.conv.inC}, {"in_h", e.conv.inH}, {"in_w", e.conv.inW}, {"out_c", e.conv.outC},
                                {"k_h", e.conv.kH}, {"k_w", e.conv.kW}, {"stride_h", e.conv.strideH},
                                {"stride_w", e.conv.strideW}, {"pad_h", e.conv.padH}, {"pad_w", e.conv.padW}}}});
-  return {{"states", states}, {"edges", edges}, {"settle", s.settle},
-          {"compat", {{"feedback_before_settle", s.compat.feedbackBeforeSettle}, {"stale_update", s.compat.staleUpdate}, {"zero_start", s.compat.zeroStart}}}, {"scalars", s.scalars}};
+  return {{"states", states}, {"edges", edges}, {"settle", s.settle}, {"momentum", s.momentum}, {"energy", s.energy},
+          {"compat", {{"feedback_before_settle", s.compat.feedbackBeforeSettle}, {"stale_update", s.compat.staleUpdate}, {"zero_start", s.compat.zeroStart}, {"fresh_errors", s.compat.freshErrors}}}, {"scalars", s.scalars}};
 }
 
 json RulesJson(const GraphSpec& s)
@@ -80,7 +82,7 @@ json RulesJson(const GraphSpec& s)
   }
   for (const PsiRule& r : s.psiRules)
     psi.push_back({{"param", r.param}, {"state", r.state}, {"source", r.source}, {"target", r.target},
-                   {"opt", OptJson(r.opt)}, {"of", r.of}, {"above", r.above}, {"rate", r.rate}});
+                   {"opt", OptJson(r.opt)}, {"of", r.of}, {"above", r.above}, {"rate", r.rate}, {"scale", r.scale}});
   for (const PeriodicSpec& p : s.periodic)
     periodic.push_back({{"every", p.every}, {"kind", p.kind}, {"rate", p.rate}, {"params", p.params}});
   return {{"weights", weights}, {"psi", psi}, {"periodic", periodic}};
@@ -131,6 +133,7 @@ GraphSpec SpecFromJson(const std::string& text)
     {
       s.states.push_back({st.at("name"), st.at("width"), RoleFrom(st.at("role")),
                           (ActivationType)st.at("act").get<int>(), st.at("ce")});
+      s.states.back().beliefAct = st.value("belief_act", false);
       if (st.contains("precision"))
         s.states.back().precision = {st["precision"].at("kind"), st["precision"].at("rate"),
                                      st["precision"].at("order")};
@@ -140,6 +143,8 @@ GraphSpec SpecFromJson(const std::string& text)
     for (const json& e : j.at("edges"))
     {
       s.edges.push_back({e.at("src"), e.at("dst"), e.at("W"), e.at("b"), e.at("residual"), e.at("temporal")});
+      s.edges.back().scale = e.value("scale", 1.0f);
+      s.edges.back().back = e.value("back", std::string());
       if (!e.contains("conv"))
         continue;
       const json& c = e["conv"];
@@ -147,9 +152,12 @@ GraphSpec SpecFromJson(const std::string& text)
                              c.at("k_w"), c.at("stride_h"), c.at("stride_w"), c.at("pad_h"), c.at("pad_w")};
     }
     s.settle = j.at("settle");
+    s.energy = j.value("energy", false);
+    s.momentum = j.value("momentum", std::string());
     s.compat.feedbackBeforeSettle = j.at("compat").at("feedback_before_settle");
     s.compat.staleUpdate = j.at("compat").value("stale_update", false);
     s.compat.zeroStart = j.at("compat").value("zero_start", false);
+    s.compat.freshErrors = j.at("compat").value("fresh_errors", false);
     s.scalars = j.at("scalars").get<std::map<std::string, float>>();
     s.params = j.at("params").get<std::map<std::string, std::vector<size_t>>>();
     if (!j.contains("rules"))
@@ -166,7 +174,7 @@ GraphSpec SpecFromJson(const std::string& text)
     }
     for (const json& p : r.at("psi"))
       s.psiRules.push_back({p.at("param"), p.at("state"), p.at("source"), p.at("target"),
-                            OptFrom(p.at("opt")), p.at("of"), p.at("above"), p.at("rate")});
+                            OptFrom(p.at("opt")), p.at("of"), p.at("above"), p.at("rate"), p.value("scale", 1.0f)});
     for (const json& p : r.at("periodic"))
       s.periodic.push_back({p.at("every"), p.at("kind"), p.at("rate"), p.at("params")});
   }

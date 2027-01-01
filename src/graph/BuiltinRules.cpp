@@ -14,18 +14,18 @@ void LowerSgd(Builder& b, Phase phase, const OptSpec& opt, std::vector<StepParam
   const float perSample = 1.0f / (float)b.Batch();
   for (StepParam& q : params)
   {
+    if (q.decays && decay)
+    {
+      Op& sc = b.Emit(phase, OpKind::Scale);
+      sc.dst = q.ptr, sc.n = q.n, sc.scalar = decay, sc.c0 = 1.0f, sc.c1 = -1.0f, sc.guard = decay;
+    }
     if (q.fuse && !q.grad.sumRows)
     {
       Op& fused = b.Emit(phase, OpKind::MatMul);
       fused.tA = q.grad.tA, fused.M = q.grad.M, fused.N = q.grad.N, fused.K = q.grad.K;
       fused.a = q.grad.a, fused.b = q.grad.b, fused.dst = q.ptr, fused.beta = 1.0f;
-      fused.scalar = lr, fused.c0 = 0.0f, fused.c1 = perSample;
+      fused.scalar = lr, fused.c0 = 0.0f, fused.c1 = perSample * q.grad.scale;
       continue;
-    }
-    if (q.decays && decay)
-    {
-      Op& sc = b.Emit(phase, OpKind::Scale);
-      sc.dst = q.ptr, sc.n = q.n, sc.scalar = decay, sc.c0 = 1.0f, sc.c1 = -1.0f, sc.guard = decay;
     }
     float* g = b.Temp(q.n);
     EmitGradient(b, phase, q.grad, g, 1.0f);
@@ -51,7 +51,7 @@ void LowerAdam(Builder& b, Phase phase, const OptSpec& opt, std::vector<StepPara
     {
       Op& st = b.Emit(phase, OpKind::AdamOuter);
       st.dst = q.ptr, st.a = q.grad.a, st.d = q.grad.b, st.b = m, st.c = v;
-      st.M = q.grad.M, st.N = q.grad.N, st.c0 = -1.0f;
+      st.M = q.grad.M, st.N = q.grad.N, st.c0 = -q.grad.scale;
       st.counter = counter, st.scalarDev = b.ScalarDevice(opt.lr);
       st.decay = decoupled && q.decays ? decay : nullptr;
       continue;
@@ -114,7 +114,7 @@ void LowerFeedback(Builder& b, const TermContext& ctx)
   mm.a = proj, mm.b = b.State(src), mm.dst = gradW;
   Op& ax = b.Emit(Phase::Feedback, OpKind::Axpy);
   ax.dst = b.Param(ed.W), ax.a = gradW, ax.n = b.ParamElems(ed.W), ax.scalar = fl;
-  ax.c0 = 0.0f, ax.c1 = 1.0f / B;
+  ax.c0 = 0.0f, ax.c1 = ed.scale / B;
   b.Guard(Phase::Feedback, applyFrom, fl);
 }
 
@@ -138,7 +138,7 @@ void LowerHebbian(Builder& b, const PsiRule& rule, int state)
   p.name = rule.param, p.ptr = b.Param(rule.param), p.n = nP, p.decays = true, p.fuse = true;
   p.grad.tA = true;
   p.grad.M = (int)b.Width(state), p.grad.N = (int)b.Width(n), p.grad.K = b.Batch();
-  p.grad.a = b.State(state), p.grad.b = b.Error(n);
+  p.grad.a = b.State(state), p.grad.b = b.Error(n), p.grad.scale = rule.scale;
   std::vector<StepParam> params{p};
   Registry::Instance().Optimizer(rule.opt.kind).lower(b, Phase::Update, rule.opt, params);
 }
@@ -182,6 +182,18 @@ void ChainFeedback(Builder& b, const PsiRule& rule, int state)
 void ChainSeat(Builder& b, const PsiRule& rule, int state)
 {
   EmitChain(b, Phase::Seat, rule, state, nullptr);
+}
+
+void LowerCenterRows(Builder& b, const PeriodicSpec& job)
+{
+  for (const std::string& name : job.params)
+  {
+    const auto shape = b.Spec().params.at(name);
+    if (shape.size() < 2)
+      throw std::invalid_argument("GraphModel: centering needs a param with rows and columns, got " + name);
+    Op& c = b.Emit(Phase::Periodic, OpKind::CenterRows);
+    c.dst = b.Param(name), c.M = (int)shape[0], c.N = (int)(b.ParamElems(name) / shape[0]);
+  }
 }
 
 void LowerOrthogonality(Builder& b, const PeriodicSpec& job)
@@ -307,20 +319,48 @@ void LowerSettle(Builder& b, bool ipc)
       }
       Op& mm = b.Emit(Phase::Settle, OpKind::MatMul);
       mm.M = b.Batch(), mm.N = (int)b.Width(s), mm.K = (int)b.Width(ed.dst), mm.beta = firstTerm ? 0.0f : 1.0f;
-      mm.a = local.at(ed.dst), mm.b = b.Param(ed.W), mm.dst = scratch;
+      mm.a = local.at(ed.dst), mm.b = b.Param(ed.back.empty() ? ed.W : ed.back), mm.dst = scratch, mm.c0 = ed.scale;
       firstTerm = false;
+    }
+    if (spec.states[s].beliefAct)
+    {
+      float* deriv = b.Temp(b.Elems(s));
+      Op& d = b.Emit(Phase::Settle, OpKind::ActDeriv);
+      d.dst = deriv, d.a = b.State(s), d.n = b.Elems(s), d.act = spec.states[s].act;
+      Op& m = b.Emit(Phase::Settle, OpKind::Mul);
+      m.dst = scratch, m.a = scratch, m.b = deriv, m.n = b.Elems(s);
     }
     Op& ax = b.Emit(Phase::Settle, OpKind::Axpy);
     ax.dst = scratch, ax.a = b.Error(s), ax.n = b.Elems(s), ax.c0 = -1.0f;
+    const bool smooth = !spec.momentum.empty();
     for (int i : b.OutEdges(s))
-      if (spec.edges[i].residual)
+      if (spec.edges[i].residual && !smooth)
       {
         Op& skip = b.Emit(Phase::Settle, OpKind::Axpy);
         skip.dst = scratch, skip.a = b.Error(spec.edges[i].dst), skip.n = b.Elems(s);
       }
+    float* direction = scratch;
+    if (smooth)
+    {
+      direction = b.Persistent(b.Elems(s));
+      Op& clear = b.Emit(Phase::TerminalError, OpKind::Zero);
+      clear.dst = direction, clear.n = b.Elems(s);
+      Op& keep = b.Emit(Phase::Settle, OpKind::Scale);
+      keep.dst = direction, keep.n = b.Elems(s), keep.scalar = b.Scalar(spec.momentum), keep.c0 = 0.0f, keep.c1 = 1.0f;
+      Op& blend = b.Emit(Phase::Settle, OpKind::Axpy);
+      blend.dst = direction, blend.a = scratch, blend.n = b.Elems(s), blend.scalar = keep.scalar, blend.c0 = 1.0f, blend.c1 = -1.0f;
+    }
     Op& zu = b.Emit(Phase::Settle, OpKind::Axpy);
-    zu.dst = b.State(s), zu.a = scratch, zu.n = b.Elems(s), zu.scalar = b.Scalar("ir");
+    zu.dst = b.State(s), zu.a = direction, zu.n = b.Elems(s), zu.scalar = b.Scalar("ir");
     zu.c0 = 0.0f, zu.c1 = 1.0f;
+    if (smooth)
+      for (int i : b.OutEdges(s))
+        if (spec.edges[i].residual)
+        {
+          Op& skip = b.Emit(Phase::Settle, OpKind::Axpy);
+          skip.dst = b.State(s), skip.a = b.Error(spec.edges[i].dst), skip.n = b.Elems(s), skip.scalar = zu.scalar;
+          skip.c0 = 0.0f, skip.c1 = 1.0f;
+        }
   }
 }
 
@@ -355,7 +395,7 @@ void LowerEpc(Builder& b)
     m.dst = grad, m.a = above, m.b = deriv, m.n = b.Elems(k + 1);
     Op& mm = b.Emit(Phase::Settle, OpKind::MatMul);
     mm.M = b.Batch(), mm.N = (int)b.Width(k), mm.K = (int)b.Width(k + 1);
-    mm.a = grad, mm.b = b.Param(spec.edges[k].W), mm.dst = adj, mm.c0 = scale;
+    mm.a = grad, mm.b = b.Param(spec.edges[k].W), mm.dst = adj, mm.c0 = scale * spec.edges[k].scale;
     if (spec.edges[k].residual)
     {
       Op& skip = b.Emit(Phase::Settle, OpKind::Axpy);
@@ -370,6 +410,46 @@ void LowerEpc(Builder& b)
 }
 } // namespace
 
+void LowerEnergy(Builder& b, Phase phase, float* out, float* ones)
+{
+  const GraphSpec& spec = b.Spec();
+  const int n = b.Terminal();
+  if (spec.settle == "epc")
+    throw std::invalid_argument("GraphModel: the energy readout does not work with ePC, whose error buffers hold something else");
+  if (spec.states[n].crossEntropy)
+    throw std::invalid_argument("GraphModel: the energy readout does not cover a cross-entropy output yet");
+  for (int s : b.Order())
+    b.Forward(phase, s, false);
+  Op& clear = b.Emit(phase, OpKind::Zero);
+  clear.dst = out, clear.n = 1;
+  auto dot = [&](const float* x, const float* y, size_t count, float weight)
+  {
+    Op& mm = b.Emit(phase, OpKind::MatMul);
+    mm.tB = true, mm.M = 1, mm.N = 1, mm.K = (int)count, mm.beta = 1.0f;
+    mm.a = const_cast<float*>(x), mm.b = const_cast<float*>(y), mm.dst = out, mm.c0 = weight;
+  };
+  for (int s = 1; s <= n; ++s)
+  {
+    const StateSpec& st = spec.states[s];
+    if (!st.precision.kind.empty() && st.precision.kind != "diagonal")
+      throw std::invalid_argument("GraphModel: the energy readout only knows the diagonal precision");
+    float* raw = b.Temp(b.Elems(s));
+    Op& er = b.Emit(phase, OpKind::Error);
+    er.dst = raw, er.a = b.State(s), er.b = b.Mu(s), er.n = b.Elems(s), er.M = b.Batch(), er.N = (int)b.Width(s);
+    if (st.precision.kind.empty())
+    {
+      dot(raw, raw, b.Elems(s), 0.5f);
+      continue;
+    }
+    const PrecisionBuffers pb = PrecisionOf(b, s);
+    float* weighted = b.Temp(b.Elems(s));
+    Op& w = b.Emit(phase, OpKind::MulBroadcast);
+    w.dst = weighted, w.a = raw, w.b = pb.p, w.M = b.Batch(), w.N = (int)b.Width(s), w.n = b.Elems(s);
+    dot(weighted, raw, b.Elems(s), 0.5f);
+    dot(pb.logP, ones, b.Width(s), -0.5f * (float)b.Batch());
+  }
+}
+
 void RegisterBuiltinRules(Registry& r)
 {
   r.RegisterOptimizer("sgd", {LowerSgd});
@@ -381,6 +461,7 @@ void RegisterBuiltinRules(Registry& r)
   r.RegisterSettle("epc", {LowerEpc, false, true});
   r.RegisterSettle("ipc", {[](Builder& b) { LowerSettle(b, true); }, true});
   r.RegisterPeriodic("orthogonality", {LowerOrthogonality});
+  r.RegisterPeriodic("center_rows", {LowerCenterRows});
   r.RegisterPrecision("diagonal", {LowerDiagonalError, LowerDiagonalUpdate});
   r.RegisterPsiTarget("hebbian", {nullptr, LowerHebbian, nullptr, nullptr});
   r.RegisterPsiTarget("chain", {nullptr, nullptr, ChainFeedback, ChainSeat});

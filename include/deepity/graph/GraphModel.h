@@ -47,6 +47,9 @@ struct StateSpec
   bool crossEntropy = false;
   PrecisionSpec precision;
   PoolSpec pool;
+  /// A hidden state only. The activation applies to the belief: edges out of the state read act(z), and the
+  /// prediction into it stays linear (mu = W act(z) + b downstream, the SimplePCN convention).
+  bool beliefAct = false;
 };
 
 /// @brief Makes an edge a convolution. The source and destination states are read as channels * height *
@@ -68,6 +71,12 @@ struct EdgeSpec
   /// Reads the source as it was after the previous sample. Read-only for learning, no bias.
   bool temporal = false;
   ConvSpec conv;
+  /// muPC forward scale: the edge predicts act(scale * W src + b), and the weight gradient and the error
+  /// sent back through W carry the same factor. Dense predict edges only.
+  float scale = 1.0f;
+  /// A param the settling step sends the error back through in place of W, a fixed random matrix (feedback
+  /// alignment). It has W's shape and nothing updates it. Empty means W itself.
+  std::string back;
 };
 
 struct ErrorTerm
@@ -106,6 +115,8 @@ struct PsiRule
   std::string of;
   std::string above;
   std::string rate;
+  /// Scales the hebbian update (muPC gives each Psi the scale of its state's out-edge). Plain SGD only.
+  float scale = 1.0f;
 };
 
 /// @brief `feedbackBeforeSettle` reproduces DKPPCN: direct feedback runs before the settle steps, which
@@ -118,6 +129,9 @@ struct Compat
   bool feedbackBeforeSettle = false;
   bool staleUpdate = false;
   bool zeroStart = false;
+  /// The errors are recomputed from the final beliefs before the weights learn (GaussSeidelPCN), not read as the
+  /// last settle step left them.
+  bool freshErrors = false;
 };
 
 struct PeriodicSpec
@@ -131,6 +145,11 @@ struct PeriodicSpec
 struct GraphSpec
 {
   std::string settle = "plain";
+  /// Name of the scalar holding the settling momentum, or empty for none. The hidden states' update
+  /// direction is smoothed as v = beta v + (1 - beta) g before it moves z.
+  std::string momentum;
+  /// Adds ops that sum the energy of the errors the weights learn from into a device scalar, read with Energy().
+  bool energy = false;
   Compat compat;
   std::map<std::string, float> scalars;
   std::vector<StateSpec> states;
@@ -181,6 +200,11 @@ public:
   /// @brief Clears the carried states, at the start of a new stream.
   void ResetStream();
 
+  /// @brief The energy of the last training step: 0.5 * sum(error^2) over every state but the input, with a
+  /// precision-weighted state adding 0.5 * sum(p * raw^2) - 0.5 * batch * sum(log p). It is measured on the final
+  /// beliefs under the updated weights, at the end of the step, which costs one extra forward pass. Needs `GraphSpec::energy`, and reading it waits for the step to finish.
+  float Energy() const;
+
   /// @brief Puts every Psi that follows a chain exactly on its target. Call after the params are set.
   void Seat();
 
@@ -201,6 +225,10 @@ public:
 
   const CompileReport& Report() const noexcept;
   size_t BatchSize() const noexcept;
+  /// @brief Width of the input state.
+  size_t InputWidth() const noexcept;
+  /// @brief Width of the terminal state, which is what Predict returns per sample.
+  size_t OutputWidth() const noexcept;
 
 private:
   friend class Builder;

@@ -48,7 +48,8 @@ const std::map<std::string, OpKind>& OpKinds()
       {"inc_counter", OpKind::IncCounter},
       {"adam", OpKind::Adam},
       {"adamw", OpKind::AdamW},
-      {"adam_outer", OpKind::AdamOuter}};
+      {"adam_outer", OpKind::AdamOuter},
+      {"center_rows", OpKind::CenterRows}};
   return kinds;
 }
 

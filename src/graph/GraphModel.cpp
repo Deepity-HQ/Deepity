@@ -61,6 +61,8 @@ double OpElements(const Op& o)
     return 4.0 * (double)o.M * o.N;
   case OpKind::IncCounter:
     return 1.0;
+  case OpKind::CenterRows:
+    return 2.0 * o.M * o.N;
   case OpKind::ConvForward:
   case OpKind::ConvBackData:
   case OpKind::ConvBackFilter:
@@ -234,6 +236,9 @@ void Run(Backend& be, const std::vector<Op>& ops, bool first)
     case OpKind::Adam:
       be.AdamStep(op.dst, op.a, op.b, op.c, op.n, op.counter, op.scalarDev);
       break;
+    case OpKind::CenterRows:
+      be.CenterRows(op.dst, (size_t)op.M, (size_t)op.N);
+      break;
     case OpKind::AdamOuter:
       be.AdamStepOuterProduct(op.dst, op.a, op.d, (size_t)op.M, (size_t)op.N, op.c0, op.b, op.c,
                               op.counter, op.scalarDev, op.decay ? *op.decay : 0.0f);
@@ -276,6 +281,9 @@ struct GraphModel::Impl
   std::map<std::string, float*> param;
   std::map<std::string, size_t> paramSize;
   std::vector<float*> z, e, mu, pre;
+  float* energy = nullptr;
+  /// act(z) of a state with a belief activation, refreshed before every read by an out-edge.
+  std::vector<float*> zf;
   /// The activation before pooling, and which input won each pooled position, for a pooled state.
   std::vector<float*> full;
   std::vector<float*> poolIndex;
@@ -339,6 +347,20 @@ struct GraphModel::Impl
   size_t Elems(int state) const
   {
     return batch * Width(state);
+  }
+  bool Believed(int state) const
+  {
+    return spec.states[state].beliefAct;
+  }
+  /// The activation of the prediction into `state`: linear when the activation sits on the belief instead.
+  ActivationType PredAct(int state) const
+  {
+    return Believed(state) ? ActivationType::LINEAR : spec.states[state].act;
+  }
+  /// What an out-edge of `state` reads as its source.
+  float* Src(int state) const
+  {
+    return Believed(state) ? zf[state] : z[state];
   }
   bool Pooled(int state) const
   {
@@ -404,7 +426,7 @@ void GraphModel::Impl::Validate()
   {
     const EdgeSpec& ed = spec.edges[k];
     auto w = spec.params.find(ed.W);
-    if (ed.dst < 1 || ed.dst >= n || ed.src < 0 || ed.src >= n || !ed.b.empty() || ed.residual || ed.conv.inC > 0 ||
+    if (ed.dst < 1 || ed.dst >= n || ed.src < 0 || ed.src >= n || !ed.b.empty() || ed.residual || ed.conv.inC > 0 || ed.scale != 1.0f ||
         w == spec.params.end() || Product(w->second) != Width(ed.src) * Width(ed.dst))
       throw std::invalid_argument("GraphModel: a temporal edge must run into a hidden state, take no "
                                   "bias, and have a [dst, src] weight");
@@ -425,6 +447,18 @@ void GraphModel::Impl::Validate()
     auto b = spec.params.find(ed.b);
     if (w == spec.params.end() || b == spec.params.end())
       throw std::invalid_argument("GraphModel: " + name + " names a missing param");
+    if (!ed.back.empty())
+    {
+      auto back = spec.params.find(ed.back);
+      if (back == spec.params.end() || back->second != spec.params.at(ed.W))
+        throw std::invalid_argument("GraphModel: " + name + " sends its error back through '" + ed.back +
+                                    "', which must be a param with the same shape as " + ed.W);
+      if (ed.conv.inC > 0 || ed.residual || ed.scale != 1.0f || spec.settle != "plain")
+        throw std::invalid_argument("GraphModel: " + name + " has a fixed feedback matrix, which needs a plain dense edge "
+                                    "with no residual or scale and the plain settle mode");
+    }
+    if (ed.conv.inC > 0 && ed.scale != 1.0f)
+      throw std::invalid_argument("GraphModel: " + name + " is a convolution, which takes no scale");
     if (ed.conv.inC > 0)
     {
       const ConvSpec& c = ed.conv;
@@ -450,8 +484,10 @@ void GraphModel::Impl::Validate()
       if (Product(w->second) != (size_t)c.outC * g.ColRows() || Product(b->second) != (size_t)c.outC)
         throw std::invalid_argument("GraphModel: " + name + " has wrongly sized convolution params");
     }
-    else if (Product(w->second) != Width(ed.src) * Width(ed.dst) || Product(b->second) != Width(ed.dst))
-      throw std::invalid_argument("GraphModel: " + name + " has wrongly sized params");
+    else if (Product(w->second) != Width(ed.src) * Width(ed.dst) || Product(b->second) != Width(ed.dst) ||
+             (w->second.size() == 2 && (w->second[0] != Width(ed.dst) || w->second[1] != Width(ed.src))))
+      throw std::invalid_argument("GraphModel: " + name + " has wrongly sized params (W must be [" + std::to_string(Width(ed.dst)) + ", " +
+                                  std::to_string(Width(ed.src)) + "] and b [" + std::to_string(Width(ed.dst)) + "])");
     inEdges[ed.dst].push_back(i);
     outEdges[ed.src].push_back(i);
   }
@@ -468,6 +504,35 @@ void GraphModel::Impl::Validate()
       if (spec.edges[i].conv.inC == 0 || spec.edges[i].residual)
         throw std::invalid_argument(name + "every edge into it must be a convolution and none may be residual");
   }
+  bool anyBelief = false;
+  for (int s = 0; s <= n; ++s)
+  {
+    if (!spec.states[s].beliefAct)
+      continue;
+    anyBelief = true;
+    const std::string name = "GraphModel: state " + spec.states[s].name + " has a belief activation, but ";
+    if (s == 0 || s == n)
+      throw std::invalid_argument(name + "only a hidden state can have one");
+    if (spec.settle != "plain" || spec.compat.feedbackBeforeSettle)
+      throw std::invalid_argument(name + "it needs the plain settle mode");
+    if (!spec.states[s].precision.kind.empty() || spec.states[s].pool.kH > 0 || temporalInto.count(s))
+      throw std::invalid_argument(name + "it does not combine with precision, pooling or temporal edges");
+    for (int i : inEdges[s])
+      if (spec.edges[i].residual)
+        throw std::invalid_argument(name + "it does not combine with residual edges");
+    for (int i = 0; i < (int)spec.edges.size(); ++i)
+      if (spec.edges[i].src == s && (spec.edges[i].conv.inC > 0 || spec.edges[i].residual || spec.edges[i].temporal))
+        throw std::invalid_argument(name + "its out-edges must be plain dense edges");
+  }
+  if (anyBelief)
+  {
+    if (!spec.psiRules.empty())
+      throw std::invalid_argument("GraphModel: a belief activation does not combine with feedback (Psi) rules");
+    for (const WeightRule& r : spec.weightRules)
+      for (const ErrorTerm& t : r.error)
+        if (t.kind != "local")
+          throw std::invalid_argument("GraphModel: a belief activation does not combine with feedback error terms");
+  }
   std::set<std::string> convWeights;
   for (int i = 0; i < pc; ++i)
     if (spec.edges[i].conv.inC > 0)
@@ -481,7 +546,7 @@ void GraphModel::Impl::Validate()
         throw std::invalid_argument("GraphModel: a convolution weight cannot be a feedback (Psi) param");
     for (const PeriodicSpec& job : spec.periodic)
       for (const std::string& p : job.params)
-        if (convWeights.count(p))
+        if (job.kind != "center_rows" && convWeights.count(p))
           throw std::invalid_argument("GraphModel: a periodic job cannot act on a convolution weight");
   }
   std::vector<int> waiting(n + 1, 0);
@@ -507,6 +572,13 @@ void GraphModel::Impl::Validate()
   }
   if ((int)order.size() != n)
     throw std::invalid_argument("GraphModel: the predict edges contain a cycle, or a state is not reached from the input");
+  if (!spec.momentum.empty() && (!scalars.count(spec.momentum) || spec.settle == "epc"))
+    throw std::invalid_argument("GraphModel: momentum needs a scalar to hold its beta, and a settle mode other than ePC");
+  for (const PsiRule& r : spec.psiRules)
+    if (r.scale != 1.0f && (r.target != "hebbian" || r.opt.kind != "sgd"))
+      throw std::invalid_argument("GraphModel: a Psi scale needs a hebbian target and the sgd optimizer");
+  if (spec.compat.freshErrors && (spec.settle != "plain" || spec.compat.staleUpdate))
+    throw std::invalid_argument("GraphModel: fresh_errors needs the plain settle mode and is the opposite of stale_update");
   if (spec.compat.staleUpdate && (spec.settle != "plain" || spec.compat.feedbackBeforeSettle))
     throw std::invalid_argument("GraphModel: stale_update needs the plain settle mode and no direct feedback before it");
   for (int s = 0; s <= n; ++s)
@@ -521,8 +593,9 @@ void GraphModel::Impl::Validate()
       throw std::invalid_argument(name + "a cross-entropy error is not weighted");
     if (spec.settle != "plain")
       throw std::invalid_argument(name + "precision needs the plain settle mode");
-    if (st.precision.order != "before_weights" && st.precision.order != "after_weights")
-      throw std::invalid_argument(name + "its order must be before_weights or after_weights");
+    if (st.precision.order != "before_weights" && st.precision.order != "after_weights" &&
+        st.precision.order != "after_refresh")
+      throw std::invalid_argument(name + "its order must be before_weights, after_weights or after_refresh");
     if (!scalars.count(st.precision.rate))
       throw std::invalid_argument(name + "its rate names a missing scalar");
     (void)Registry::Instance().Precision(st.precision.kind);
@@ -539,6 +612,10 @@ void GraphModel::Impl::Layout()
   mu.push_back(nullptr);
   pre.push_back(nullptr);
   full.assign(spec.states.size(), nullptr);
+  zf.assign(spec.states.size(), nullptr);
+  for (int s = 1; s < n; ++s)
+    if (Believed(s))
+      zf[s] = Persistent(Elems(s));
   poolIndex.assign(spec.states.size(), nullptr);
   for (int s = 1; s <= n; ++s)
   {
@@ -640,13 +717,13 @@ void GraphModel::Impl::Forward(std::vector<Op>& v, int s, bool skipFirst)
   const size_t first = v.size();
   float* const acc = Acc(s);
   bool firstTerm = true;
-  auto product = [&](float* src, const std::string& W, size_t srcWidth)
+  auto product = [&](float* src, const std::string& W, size_t srcWidth, float scale)
   {
     v.emplace_back();
     Op& mm = v.back();
     mm.kind = OpKind::MatMul, mm.tB = true, mm.beta = firstTerm ? 0.0f : 1.0f;
     mm.M = B, mm.N = outW, mm.K = (int)srcWidth;
-    mm.a = src, mm.b = param.at(W), mm.dst = acc;
+    mm.a = src, mm.b = param.at(W), mm.dst = acc, mm.c0 = scale;
     firstTerm = false;
   };
   auto convolve = [&](const EdgeSpec& ed)
@@ -667,13 +744,24 @@ void GraphModel::Impl::Forward(std::vector<Op>& v, int s, bool skipFirst)
     firstTerm = false;
   };
   for (int i : inEdges[s])
+    if (Believed(spec.edges[i].src))
+    {
+      const int src = spec.edges[i].src;
+      v.emplace_back();
+      Op& cp = v.back();
+      cp.kind = OpKind::Copy, cp.dst = zf[src], cp.a = z[src], cp.n = Elems(src);
+      v.emplace_back();
+      Op& fa = v.back();
+      fa.kind = OpKind::Act, fa.dst = zf[src], fa.n = Elems(src), fa.act = spec.states[src].act;
+    }
+  for (int i : inEdges[s])
     if (spec.edges[i].conv.inC > 0)
       convolve(spec.edges[i]);
     else
-      product(z[spec.edges[i].src], spec.edges[i].W, Width(spec.edges[i].src));
+      product(Src(spec.edges[i].src), spec.edges[i].W, Width(spec.edges[i].src), spec.edges[i].scale);
   if (auto t = temporalInto.find(s); t != temporalInto.end())
     for (int k : t->second)
-      product(prev[spec.edges[k].src], spec.edges[k].W, Width(spec.edges[k].src));
+      product(prev[spec.edges[k].src], spec.edges[k].W, Width(spec.edges[k].src), 1.0f);
   for (int i : inEdges[s])
   {
     v.emplace_back();
@@ -693,7 +781,7 @@ void GraphModel::Impl::Forward(std::vector<Op>& v, int s, bool skipFirst)
   v.emplace_back();
   Op& act = v.back();
   act.kind = OpKind::Act;
-  act.dst = acc, act.n = FullElems(s), act.act = spec.states[s].act;
+  act.dst = acc, act.n = FullElems(s), act.act = PredAct(s);
   for (int i : inEdges[s])
     if (spec.edges[i].residual)
     {
@@ -969,7 +1057,7 @@ size_t Builder::LocalElems(int state) const
 
 void Builder::ErrorTimesDerivative(Phase phase, int state, const float* err, float* dst)
 {
-  const ActivationType act = m.spec.states[state].act;
+  const ActivationType act = m.PredAct(state);
   const size_t count = m.FullElems(state);
   const float* activated = m.Pooled(state) ? m.full[state] : m.mu[state];
   if (m.Pooled(state))
@@ -1056,7 +1144,7 @@ void EmitGradient(Builder& b, Phase phase, const Gradient& g, float* dst, float 
   }
   Op& mm = b.Emit(phase, OpKind::MatMul);
   mm.tA = g.tA, mm.M = g.M, mm.N = g.N, mm.K = g.K;
-  mm.a = g.a, mm.b = g.b, mm.dst = dst, mm.c0 = alpha;
+  mm.a = g.a, mm.b = g.b, mm.dst = dst, mm.c0 = alpha * g.scale;
 }
 
 Registry::Registry()
@@ -1194,8 +1282,19 @@ void GraphModel::Impl::Compile()
     {
       project.emplace_back();
       Op& cp = project.back();
-      cp.kind = spec.compat.zeroStart ? OpKind::Zero : OpKind::Copy, cp.dst = z[s], cp.a = mu[s], cp.n = Elems(s);
+      cp.kind = OpKind::Copy, cp.dst = z[s], cp.a = mu[s], cp.n = Elems(s);
     }
+  }
+  if (spec.compat.zeroStart)
+  {
+    for (int s = 1; s < n; ++s)
+    {
+      terminalError.emplace_back();
+      Op& zero = terminalError.back();
+      zero.kind = OpKind::Zero, zero.dst = z[s], zero.n = Elems(s);
+    }
+    for (int s : order)
+      Forward(terminalError, s, false);
   }
   b.TerminalError(Phase::TerminalError);
 
@@ -1262,6 +1361,12 @@ void GraphModel::Impl::Compile()
     for (int s : order)
       if (!Cached(s))
         b.Forward(Phase::Update, s, false);
+  if (spec.compat.freshErrors)
+  {
+    for (int s = 1; s < n; ++s)
+      b.EmitError(Phase::Update, s);
+    b.TerminalError(Phase::Update);
+  }
   for (int s = 1; s <= n; ++s)
     if (spec.states[s].precision.order == "before_weights" && !spec.states[s].precision.kind.empty())
       registry.Precision(spec.states[s].precision.kind).update(b, s, true);
@@ -1284,7 +1389,7 @@ void GraphModel::Impl::Compile()
     w.name = ed.W, bias.name = ed.b;
     w.ptr = param.at(ed.W), w.n = paramSize.at(ed.W), w.decays = true;
     w.grad.tA = true, w.grad.M = (int)Width(dst), w.grad.N = (int)Width(ed.src), w.grad.K = B;
-    w.grad.a = local, w.grad.b = temporal ? prev[ed.src] : z[ed.src];
+    w.grad.a = local, w.grad.b = temporal ? prev[ed.src] : Src(ed.src), w.grad.scale = ed.scale;
     if (conv)
     {
       w.grad.tA = false, w.grad.M = w.grad.N = w.grad.K = 0;
@@ -1309,6 +1414,29 @@ void GraphModel::Impl::Compile()
   for (int s = 1; s <= n; ++s)
     if (spec.states[s].precision.order == "after_weights" && !spec.states[s].precision.kind.empty())
       registry.Precision(spec.states[s].precision.kind).update(b, s, false);
+  std::vector<int> refreshed;
+  for (int s = 1; s <= n; ++s)
+    if (spec.states[s].precision.order == "after_refresh" && !spec.states[s].precision.kind.empty())
+      refreshed.push_back(s);
+  if (!refreshed.empty())
+  {
+    for (int s : order)
+      if (!Cached(s))
+        b.Forward(Phase::Update, s, false);
+    for (int s : refreshed)
+    {
+      b.EmitError(Phase::Update, s);
+      registry.Precision(spec.states[s].precision.kind).update(b, s, false);
+    }
+  }
+  if (spec.energy)
+  {
+    size_t widest = 0;
+    for (int s = 1; s <= n; ++s)
+      widest = std::max(widest, Width(s));
+    energy = Persistent(1);
+    LowerEnergy(b, Phase::Update, energy, b.Slot("energy/ones", widest, 1.0f));
+  }
 }
 
 void GraphModel::Impl::Summarize()
@@ -1385,9 +1513,10 @@ GraphModel::GraphModel(const GraphSpec& spec, size_t batchSize, DeviceType devic
       eye[(size_t)i * size + i] = 1.0f;
     m.backend->CopyFromHost(p, eye.data(), eye.size());
   }
-  for (auto* v : {&m.z, &m.e, &m.mu, &m.pre})
+  for (auto* v : {&m.z, &m.e, &m.mu, &m.pre, &m.zf})
     for (float*& p : *v)
       p = m.Remap(p);
+  m.energy = m.Remap(m.energy);
   for (auto& [name, slot] : m.slots)
     slot.first = m.Remap(slot.first);
   for (const auto& [name, value] : m.slotInit)
@@ -1415,7 +1544,10 @@ float GraphModel::GetScalar(const std::string& name) const
 
 size_t GraphModel::ParamSize(const std::string& name) const
 {
-  return impl->paramSize.at(name);
+  auto it = impl->paramSize.find(name);
+  if (it == impl->paramSize.end())
+    throw std::invalid_argument("GraphModel: no param named '" + name + "'");
+  return it->second;
 }
 
 void GraphModel::SetParam(const std::string& name, const float* src, size_t n)
@@ -1513,6 +1645,15 @@ void GraphModel::SetSteps(size_t steps) noexcept
   impl->steps = steps;
 }
 
+float GraphModel::Energy() const
+{
+  if (!impl->energy)
+    throw std::logic_error("GraphModel: this model was compiled without an energy readout (set the spec's \"energy\" flag)");
+  float value = 0.0f;
+  impl->backend->CopyToHost(&value, impl->energy, 1);
+  return value;
+}
+
 void GraphModel::Seat()
 {
   DenormalGuard denormals;
@@ -1582,6 +1723,16 @@ void GraphModel::TrainStep(const float* x, const float* y, int inferenceSteps)
 const CompileReport& GraphModel::Report() const noexcept
 {
   return impl->report;
+}
+
+size_t GraphModel::InputWidth() const noexcept
+{
+  return impl->Width(0);
+}
+
+size_t GraphModel::OutputWidth() const noexcept
+{
+  return impl->Width(impl->n);
 }
 
 size_t GraphModel::BatchSize() const noexcept

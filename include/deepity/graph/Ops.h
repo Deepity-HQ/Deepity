@@ -32,7 +32,8 @@ enum class OpKind
   AddBiasChannel,
   ChannelSum,
   MaxPool,
-  MaxUnpool
+  MaxUnpool,
+  CenterRows
 };
 
 /// @brief One max pooling: a [C, H, W] map pooled to [C, outH, outW].

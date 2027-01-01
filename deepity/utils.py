@@ -163,7 +163,7 @@ def _fit_with_progress(
                         steps,
                     )
 
-                    epoch_energy += energy
+                    epoch_energy += energy or 0.0
                     avg_so_far = epoch_energy / (b + 1)
 
                     progress.update(
@@ -171,8 +171,7 @@ def _fit_with_progress(
                         advance=1,
                         stats=(
                             f"lr={current_lr:.5f}  "
-                            f"energy={energy:8.2f}  "
-                            f"avg={avg_so_far:8.2f}"
+                            + (f"energy={energy:8.2f}  avg={avg_so_far:8.2f}" if energy is not None else "")
                         ),
                     )
 
@@ -180,8 +179,8 @@ def _fit_with_progress(
                     epoch_task,
                     advance=1,
                     stats=(
-                        f"epoch {epoch + 1} "
-                        f"avg energy = {epoch_energy / n_batches:.4f}"
+                        f"epoch {epoch + 1}"
+                        + (f" avg energy = {epoch_energy / n_batches:.4f}" if energy is not None else "")
                     ),
                 )
     finally:
