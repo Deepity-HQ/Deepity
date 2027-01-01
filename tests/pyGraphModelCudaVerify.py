@@ -63,8 +63,10 @@ def compare_once(name, spec, B, T, steps):
         x, y = data(spec, B, rng)
         for m in models:
             m.train_step(x, y, T)
-    diff = max(float(np.abs(models[0].get_param(k) - models[1].get_param(k)).max()) for k in init)
-    check(f"{name}: CPU and GPU weights after {steps} steps (max diff {diff:.1e})", diff < TOL)
+    per = {k: float(np.abs(models[0].get_param(k) - models[1].get_param(k)).max()) for k in init}
+    diff = max(per.values())
+    worst = ", ".join(f"{k} {v:.1e}" for k, v in sorted(per.items(), key=lambda kv: -kv[1])[:3])
+    check(f"{name}: CPU and GPU weights after {steps} steps (max diff {diff:.1e}, worst {worst})", diff < TOL)
     x, _ = data(spec, B, rng)
     out = spec["states"][-1]["width"]
     d = float(np.abs(models[0].predict(x, out) - models[1].predict(x, out)).max())
