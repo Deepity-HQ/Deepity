@@ -33,7 +33,9 @@ enum class OpKind
   ChannelSum,
   MaxPool,
   MaxUnpool,
-  CenterRows
+  CenterRows,
+  MatMulPackedB,
+  PackB
 };
 
 /// @brief One max pooling: a [C, H, W] map pooled to [C, outH, outW].

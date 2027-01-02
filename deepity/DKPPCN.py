@@ -1,4 +1,4 @@
-"""DKPPCN on the graph model: the same layer-list constructor and configure() call, compiled from a Graph."""
+"""DKPPCN: a layer-list constructor and a configure() call, compiled from a Graph."""
 
 from __future__ import annotations
 
@@ -9,21 +9,21 @@ import numpy.typing as npt
 
 from ._interop import InputArray
 from .graph import Graph
-from .GraphFullPCN import _OPTIMIZERS, GraphFullPCN
+from .FullPCN import _OPTIMIZERS, FullPCN
 from .layer import Activation, Layer
 
 
-class GraphDKPPCN(GraphFullPCN):
-    """DKPPCN built on `Graph`: direct feedback with a feedback step before every settling loop.
+class DKPPCN(FullPCN):
+    """DKPPCN: direct feedback with a feedback step before every settling loop.
 
     Each step first trains the weights into every hidden layer from the output error through the feedback
     matrices Psi, then settles and updates as usual. `psi_rule="kp"` learns Psi from hidden activity times the
     output error (Kolen-Pollack), `"dfp"` pulls each Psi toward the chain of transposed forward weights (SGD for
     Psi only). Supported: cross-entropy, weight centering, the SGD/Adam/AdamW optimizers for W and Psi, CPU and
-    CUDA (float32). `predict` is one forward pass, which is also all `DKPPCN.predict` does. `train_step` returns
+    CUDA (float32). `predict` is one forward pass. `train_step` returns
     the energy of the errors the weights learned from (`energy=False` turns it off).
 
-        net = GraphDKPPCN(Linear(2, 16), TanH(), Linear(16, 1), batch_size=4).configure(learning_rate=0.05)
+        net = DKPPCN(Linear(2, 16), TanH(), Linear(16, 1), batch_size=4).configure(learning_rate=0.05)
         net.train_step(X, Y)
     """
 
@@ -44,7 +44,7 @@ class GraphDKPPCN(GraphFullPCN):
         psi_rule: str = "kp",
         seed: Optional[int] = None,
         energy: bool = True,
-    ) -> "GraphDKPPCN":
+    ) -> "DKPPCN":
         """Builds the graph and compiles it for `batch_size`. Returns the network."""
         for name, value in (("optimizer", optimizer), ("psi_optimizer", psi_optimizer)):
             if value.upper() not in _OPTIMIZERS:

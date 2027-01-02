@@ -108,6 +108,29 @@ public:
   virtual void MatMul(bool transA, bool transB, int M, int N, int K, AccumT alpha, const T* A,
                       int lda, const T* B, int ldb, AccumT beta, T* C, int ldc) noexcept = 0;
 
+  /// @brief Whether PackB() and MatMulPackedB() exist. A packed B operand is prepared once and then
+  /// reused by every MatMulPackedB() call with the same M, N and K, which skips repacking it each time.
+  virtual bool SupportsPackedB() const noexcept
+  {
+    return false;
+  }
+  /// @brief Floats PackB() writes for an M x N x K product.
+  virtual size_t PackedBFloats(int /*M*/, int /*N*/, int /*K*/) const noexcept
+  {
+    return 0;
+  }
+  /// @brief Packs op(B) (K x N) for MatMulPackedB(). @p packed must hold PackedBFloats() floats.
+  virtual void PackB(bool /*transB*/, int /*M*/, int /*N*/, int /*K*/, const T* /*B*/, int /*ldb*/,
+                     T* /*packed*/) noexcept
+  {
+  }
+  /// @brief C = op(A) * packedB + beta * C, with alpha 1. @p ldb is the leading dimension PackB() saw.
+  virtual void MatMulPackedB(bool /*transA*/, int /*M*/, int /*N*/, int /*K*/, const T* /*A*/,
+                             int /*lda*/, const T* /*packed*/, int /*ldb*/, AccumT /*beta*/,
+                             T* /*C*/, int /*ldc*/) noexcept
+  {
+  }
+
 
 
   /// @brief Whether MatMul() may use TF32 instead of full FP32 on tensor

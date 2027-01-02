@@ -63,7 +63,7 @@ def main():
         cases.append(("np.load (.npz)", lambda: touch(np.load(npz_path))))
         # A Deepity-written file carries a BLAKE3, so verification can be timed too.
         dp_path = os.path.join(tmp, "d.safetensors")
-        net = dp.GraphFullPCN(dp.Linear(8192, 8192), batch_size=1)
+        net = dp.FullPCN(dp.Linear(8192, 8192), batch_size=1)
         net.configure(learning_rate=1e-3)
         net.save(dp_path)
         size = os.path.getsize(dp_path)
@@ -75,7 +75,7 @@ def main():
         # (the single mapped-file-to-device copy). Skipped without a usable CUDA build.
         cases.append(("GraphNetwork.load, device=cpu (BLAKE3 checked)", lambda: dp.GraphNetwork.load(dp_path, 1, "cpu")))
         try:
-            dp.GraphFullPCN(dp.Linear(4, 4), batch_size=1, device="cuda").configure(learning_rate=1e-3)
+            dp.FullPCN(dp.Linear(4, 4), batch_size=1, device="cuda").configure(learning_rate=1e-3)
             cases.append(("GraphNetwork.load, device=cuda (BLAKE3 checked)", lambda: dp.GraphNetwork.load(dp_path, 1, "cuda")))
         except Exception as error:  # noqa: BLE001
             print(f"no CUDA device ({type(error).__name__}), skipping the device load cases")

@@ -12,10 +12,17 @@ earlier history.
 
 ## [Unreleased]
 
+### Added
+
+- `SimplePCN.configure(projection=True)` starts every batch from the forward prediction. An Activation after the last Linear is the output activation (MSE only), and `dist="uniform(low,high)"` or `"normal(mean,std)"` redraws every weight matrix but the output layer's.
+
 ### Changed
 
-- Every network is now a `Graph` compiled to a `GraphModel`. The `Graph*PCN` classes (`GraphFullPCN`, `GraphSimplePCN`, `GraphSequentialPCN`, `GraphDKPPCN`, `GraphGaussSeidelPCN`, `GraphConvolutionalPCN`, `GraphSimpleConvolutionalPCN`) take the same layer lists and `configure()` calls. Saved models load with `GraphNetwork.load(path, batch_size, device)`.
+- Every network is now a `Graph` compiled to a `GraphModel`. `FullPCN`, `SimplePCN`, `SequentialPCN`, `DKPPCN`, `GaussSeidelPCN`, `ConvolutionalPCN` and `SimpleConvolutionalPCN` keep their layer lists and `configure()` calls. Saved models load with `GraphNetwork.load(path, batch_size, device)`.
 - The build no longer needs oneDNN or CUTLASS.
+- On MKL builds, importing `deepity` no longer pins OpenMP threads or sets a passive wait policy. Both made training 1.4x to 2.3x slower there. Builds without MKL keep the old defaults.
+- On the CPU backend, consecutive elementwise ops of the same length now run as one parallel loop over cache-sized chunks. A settle step of a 784-512-512-10 network at batch 250 takes 0.90 ms instead of 1.35 ms.
+- On MKL builds, big products whose B operand is a weight are packed once before the settling loop and reused (`PackB`, `MatMulPackedB`). The error of a linear-prediction state is read in place instead of copied. MNIST 784-512-512-10, 100 epochs, batch 250, T=20 on an i7-12700H: 432.7 s, down from 766.6 s.
 
 ### Removed
 

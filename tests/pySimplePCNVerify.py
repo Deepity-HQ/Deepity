@@ -1,4 +1,4 @@
-"""GraphSimplePCN: training, refusals, options, save and load."""
+"""SimplePCN: training, refusals, options, save and load."""
 import os
 import sys
 
@@ -31,7 +31,7 @@ HP = dict(learning_rate=5e-2, inference_rate=0.1, lmbda=1e-3)
 
 
 def trained(**kw):
-    n = dp.GraphSimplePCN(*new_layers(S, A), batch_size=4).configure(seed=1, learning_rate=5e-2, inference_rate=0.1, **kw)
+    n = dp.SimplePCN(*new_layers(S, A), batch_size=4).configure(seed=1, learning_rate=5e-2, inference_rate=0.1, **kw)
     r = np.random.default_rng(0)
     for _ in range(5):
         n.train_step(r.standard_normal((4, 6)).astype(np.float32), r.standard_normal((4, 3)).astype(np.float32), 3)
@@ -50,20 +50,22 @@ x = np.random.default_rng(3).standard_normal((4, 6)).astype(np.float32)
 check("a saved model loads and predicts the same", np.abs(back.predict(x) - plain.predict(x)).max() < 1e-6)
 os.remove(path)
 
-net = dp.GraphSimplePCN(dp.Linear(2, 16), dp.TanH(), dp.Linear(16, 1), batch_size=4)
+net = dp.SimplePCN(dp.Linear(2, 16), dp.TanH(), dp.Linear(16, 1), batch_size=4)
 try:
     net.train_step(np.zeros((4, 2), np.float32), np.zeros((4, 1), np.float32))
     check("training before configure() raises", False)
 except RuntimeError as e:
-    check("training before configure() raises", "GraphSimplePCN" in str(e))
+    check("training before configure() raises", "SimplePCN" in str(e))
 net.configure(learning_rate=0.05, inference_rate=0.1, lmbda=0.0, seed=1)
 X = np.array([[0, 0], [0, 1], [1, 0], [1, 1]], dtype=np.float32)
 Y = np.array([[0], [1], [1], [0]], dtype=np.float32)
 net.fit(np.tile(X, (50, 1)), np.tile(Y, (50, 1)), epochs=100, inference_steps=50, shuffle=False, verbose=False)
 check("fit() trains XOR", np.abs(net.predict(X) - Y).max() < 0.3)
 
-for label, f in (("an activation on the output layer", lambda: dp.GraphSimplePCN(dp.Linear(2, 4), dp.Linear(4, 1), dp.TanH())),
-                 ("a mismatched layer pair", lambda: dp.GraphSimplePCN(dp.Linear(2, 4), dp.Linear(5, 1))),
+for label, f in (("cross-entropy with an output activation", lambda: dp.SimplePCN(
+                      dp.Linear(2, 4), dp.Linear(4, 3), dp.Sigmoid(), batch_size=2).configure(use_cross_entropy=True)),
+                 ("an unknown dist", lambda: dp.SimplePCN(dp.Linear(2, 4), dp.Linear(4, 1), batch_size=2).configure(dist="cauchy")),
+                 ("a mismatched layer pair", lambda: dp.SimplePCN(dp.Linear(2, 4), dp.Linear(5, 1))),
                  ("a configured network configured again", lambda: net.configure()),
                  ("a feedback rate", lambda: net.set_feedback_rate(0.1))):
     try:
@@ -71,6 +73,15 @@ for label, f in (("an activation on the output layer", lambda: dp.GraphSimplePCN
         check(label + " raises", False)
     except (ValueError, RuntimeError, NotImplementedError):
         check(label + " raises", True)
+
+out = dp.SimplePCN(dp.Linear(2, 64), dp.TanH(), dp.Linear(64, 1), dp.Sigmoid(), batch_size=4).configure(
+    learning_rate=0.05, lmbda=0.0, dist="uniform(-0.3,0.3)", projection=True, seed=3)
+w0, w1 = out.model.raw.get_param("W0"), out.model.raw.get_param("W1")
+check("dist draws the hidden weights from the range", np.abs(w0).max() <= 0.3 and np.abs(w0).max() > 0.25)
+check("dist leaves the output weights on the default draw", abs(w1.std() - 1 / np.sqrt(64)) < 0.05)
+pred = out.predict(X)
+check("an output Sigmoid bounds the prediction", pred.min() >= 0.0 and pred.max() <= 1.0)
+check("projection trains", np.isfinite(out.train_step(X, Y, steps=5)))
 
 g = dp.Graph(0.1, ipc=True)
 x0 = g.input(2)

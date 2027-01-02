@@ -1,22 +1,18 @@
-"""MNIST with GraphSimplePCN (784-512-512-10, sigmoid hidden layers, cross-entropy output).
+"""MNIST with SimplePCN (784-512-512-10, sigmoid layers and output, forward-projection start).
 
 Usage: python examples/mnist.py [seed] [epochs] [settling_steps] [cpu|cuda]
 
 Batch 250, AdamW lr=0.00373 decaying 0.94 per epoch, the setup the jpc comparison in
-experiments/benchmark_jpc_mnist.py uses. Accuracy is read from one forward pass on the test set.
+experiments/benchmark_jpc_mnist.py uses. Accuracy is read from one forward pass. Each epoch logs test accuracy
+and accuracy on the first 10,000 training images; the time excludes the training-subset pass.
 """
-import os
-
-os.environ.setdefault("OMP_WAIT_POLICY", "PASSIVE")
-os.environ.setdefault("GOMP_SPINCOUNT", "0")
-
 import sys
 from time import perf_counter
 
 import numpy as np
 from mnist_data import load_mnist
 
-from deepity import GraphSimplePCN
+from deepity import SimplePCN
 from deepity.layer import Linear, Sigmoid
 
 
@@ -41,17 +37,20 @@ def main() -> None:
     lr = 0.00373
     decay = 0.94
 
-    net = GraphSimplePCN(
+    net = SimplePCN(
         Linear(784, 512), Sigmoid(),
         Linear(512, 512), Sigmoid(),
-        Linear(512, 10),
+        Linear(512, 10), Sigmoid(),
         batch_size=batch_size,
         device=device,
     ).configure(learning_rate=lr, inference_rate=0.091, lmbda=0.0, optimizer="ADAMW",
-                use_cross_entropy=True, seed=seed)
+                dist="uniform(-0.3,0.3)", projection=True, seed=seed, energy=False)
 
     rng = np.random.default_rng(seed)
     n_batches = len(X_train) // batch_size
+    subset = 10000
+    y_train = np.argmax(Y_train[:subset], axis=1)
+    skipped = 0.0
     start = perf_counter()
     for epoch in range(epochs):
         net.set_learning_rate(lr * decay ** epoch)
@@ -60,9 +59,13 @@ def main() -> None:
             idx = order[b * batch_size:(b + 1) * batch_size]
             net.train_step(X_train[idx], Y_train[idx], steps)
         acc = accuracy(net, X_test, y_test, batch_size)
-        print(f"Epoch {epoch + 1}/{epochs} | Time: {perf_counter() - start:.1f}s | Test acc: {acc:.2f}%")
+        mark = perf_counter()
+        elapsed = mark - start - skipped
+        train_acc = accuracy(net, X_train[:subset], y_train, batch_size)
+        skipped += perf_counter() - mark
+        print(f"Epoch {epoch + 1}/{epochs} | Time: {elapsed:.1f}s | Test acc: {acc:.2f}% | Train acc: {train_acc:.2f}%")
 
-    print(f"\nTrain time: {perf_counter() - start:.1f}s")
+    print(f"\nTrain time: {perf_counter() - start - skipped:.1f}s")
     print(f"Final test accuracy: {accuracy(net, X_test, y_test, batch_size):.2f}%")
 
 

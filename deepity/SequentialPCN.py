@@ -1,4 +1,4 @@
-"""SimplePCN on the graph model: the same layer-list constructor and configure() call, compiled from a Graph."""
+"""SequentialPCN: a layer-list constructor and a configure() call, compiled from a Graph."""
 
 from __future__ import annotations
 
@@ -9,45 +9,43 @@ import numpy.typing as npt
 
 from ._interop import InputArray
 from .graph import Graph
-from .GraphFullPCN import _OPTIMIZERS, GraphFullPCN, _split_architecture
-from .layer import Activation, Layer, Linear
+from .FullPCN import _OPTIMIZERS, FullPCN
+from .layer import Activation, Layer
 
 
-class GraphSimplePCN(GraphFullPCN):
-    """SimplePCN built on `Graph`: plain Gaussian energy, no feedback weights.
+class SequentialPCN(FullPCN):
+    """SequentialPCN: every hidden state learns a per-unit error precision.
 
-    A layer predicts the next one as `W act(z) + b`: the activation after a `Linear` applies to that layer's
-    output belief before the next weights read it, and the output layer is linear. Supported: cross-entropy,
-    weight centering, momentum settling, muPC, the SGD/Adam/AdamW optimizers, CPU and CUDA (float32). The
-    compiled `GraphModel` is `net.model.raw`. `train_step` returns the energy (`energy=False` turns it off), see `Graph.track_energy`.
+    The output state has no precision. The weights learn from the last settling step as it was, before its
+    belief update. By default hidden beliefs start at zero and the precisions update after the weights.
+    `projection=True` starts them at the forward prediction and updates the precisions first.
+    Supported: cross-entropy, weight centering, muPC, momentum, the SGD/Adam/AdamW optimizers, CPU and CUDA
+    (float32). `predict` is one forward pass. `train_step` returns the energy (`energy=False` turns it off), see `Graph.track_energy`.
 
-        net = GraphSimplePCN(Linear(2, 16), TanH(), Linear(16, 1), batch_size=4).configure(learning_rate=0.1)
+        net = SequentialPCN(Linear(2, 16), TanH(), Linear(16, 1), batch_size=4).configure(learning_rate=0.05)
         net.train_step(X, Y, steps=20)
     """
 
     def __init__(self, *architecture: Layer | Activation, batch_size: Optional[int] = None, device: str = "cpu"):
         super().__init__(*architecture, batch_size=batch_size, device=device)
-        if self._pairs[-1][1] != "linear":
-            raise ValueError("SimplePCN's output layer is linear: drop the Activation after the last Linear.")
 
     def configure(
         self,
-        learning_rate: float = 1e-4,
-        inference_rate: float = 1e-4,
-        lmbda: float = 1e-4,
+        learning_rate: float = 1e-6,
+        inference_rate: float = 0.1,
+        precision_rate: float = 0.01,
+        lmbda: float = 1e-2,
         optimizer: str = "SGD",
-        seed: Optional[int] = None,
-        energy: bool = True,
-        dist: str = "normal",
         center_weights: bool = False,
         use_cross_entropy: bool = False,
+        projection: bool = False,
         use_mu_pc_scaling: bool = False,
         use_momentum: bool = False,
         momentum_beta: float = 0.9,
-    ) -> "GraphSimplePCN":
+        seed: Optional[int] = None,
+        energy: bool = True,
+    ) -> "SequentialPCN":
         """Builds the graph and compiles it for `batch_size`. Returns the network."""
-        if dist != "normal":
-            raise NotImplementedError("only dist='normal' is available on the graph model.")
         if optimizer.upper() not in _OPTIMIZERS:
             raise ValueError(f"unknown optimizer '{optimizer}' (use SGD, ADAM or ADAMW)")
         if self.model is not None:
@@ -58,14 +56,16 @@ class GraphSimplePCN(GraphFullPCN):
             g.track_energy()
         states = [g.input(self._pairs[0][0].in_n)]
         last = len(self._pairs) - 1
+        order = "before_weights" if projection else "after_weights"
         for i, (linear, act) in enumerate(self._pairs):
             if i == last:
-                states.append(g.output(linear.out_n, loss="ce" if use_cross_entropy else "mse"))
+                states.append(g.output(linear.out_n, act, loss="ce" if use_cross_entropy else "mse"))
             else:
-                states.append(g.hidden(linear.out_n, act, belief_act=True))
+                states.append(g.hidden(linear.out_n, act, precision=precision_rate, precision_order=order))
         for src, dst in zip(states, states[1:]):
             g.connect(src, dst)
-        g.start_from_zero()
+        if not projection:
+            g.start_from_zero()
         g.update_from_last_step()
         if use_mu_pc_scaling:
             g.mu_pc()
@@ -86,5 +86,10 @@ class GraphSimplePCN(GraphFullPCN):
         """The output layer's beliefs for a batch, [batch, out]. One forward pass, so `steps` has no effect."""
         return super().predict(X)
 
+    def set_precision_rate(self, precision_rate: float) -> None:
+        for s in self._configured().spec["states"]:
+            if "precision" in s:
+                self._configured().raw.set_scalar(s["precision"]["rate"], precision_rate)
+
     def set_feedback_rate(self, feedback_rate: float) -> None:
-        raise NotImplementedError("SimplePCN has no feedback weights.")
+        raise NotImplementedError("SequentialPCN has no feedback weights.")

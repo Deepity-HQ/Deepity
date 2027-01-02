@@ -7,7 +7,9 @@
 #include <deepity/graph/Lowering.h>
 #include <deepity/utils/DenormalGuard.h>
 #include <deepity/utils/Optimize.h>
+#include <map>
 #include <set>
+#include <tuple>
 #include <stdexcept>
 
 namespace Deep::graph
@@ -30,6 +32,7 @@ double OpElements(const Op& o)
   switch (o.kind)
   {
   case OpKind::MatMul:
+  case OpKind::MatMulPackedB:
     return (double)o.M * o.K + (double)o.K * o.N + (double)o.M * o.N;
   case OpKind::Zero:
     return (double)o.n;
@@ -132,13 +135,113 @@ void ConvBackFilter(Backend& be, const Op& op)
   be.MatMul(false, true, g.outC, colRows, span, op.Coef(), error, span, repacked, span, 0.0f, op.dst, colRows);
 }
 
-void Run(Backend& be, const std::vector<Op>& ops, bool first)
+bool IsElementwise(const Op& op)
 {
-  for (const Op& op : ops)
+  switch (op.kind)
   {
-    if ((op.skipFirst && first) || (op.guard && *op.guard == 0.0f) ||
-        (op.guard2 && *op.guard2 == 0.0f))
+  case OpKind::Zero:
+  case OpKind::Copy:
+  case OpKind::Act:
+  case OpKind::ActDeriv:
+  case OpKind::ActDerivMul:
+  case OpKind::Mul:
+  case OpKind::Axpy:
+  case OpKind::Scale:
+  case OpKind::Error:
+    return op.n > 0;
+  default:
+    return false;
+  }
+}
+
+/// @brief One elementwise op on the range [off, off + len) of its buffers.
+void ExecRange(Backend& be, const Op& op, size_t off, size_t len, float coef)
+{
+  auto at = [off](float* p) { return p ? p + off : p; };
+  switch (op.kind)
+  {
+  case OpKind::Zero:
+    be.Zero(at(op.dst), len);
+    break;
+  case OpKind::Copy:
+    be.Copy(at(op.dst), at(op.a), len);
+    break;
+  case OpKind::Act:
+    be.Activation(op.act, at(op.dst), len);
+    break;
+  case OpKind::ActDeriv:
+    be.ActivationDerivativeIntoAccum(ToDerivativeType(op.act), at(op.dst), at(op.a), len);
+    break;
+  case OpKind::ActDerivMul:
+    be.TryMultiplyActivationDerivativeFromActivated(ToDerivativeType(op.act), at(op.dst), at(op.a), at(op.b), len);
+    break;
+  case OpKind::Mul:
+    be.MultiplyIntoAccum(at(op.dst), at(op.a), at(op.b), len);
+    break;
+  case OpKind::Axpy:
+    be.AxpyInto(at(op.dst), at(op.a), len, coef);
+    break;
+  case OpKind::Scale:
+    be.Scale(at(op.dst), len, coef);
+    break;
+  case OpKind::Error:
+    be.ComputeError(at(op.dst), at(op.a), at(op.b), len);
+    break;
+  default:
+    break;
+  }
+}
+
+constexpr size_t kFuseMinElems = 16384;
+constexpr size_t kFuseChunk = 2048;
+constexpr size_t kFuseMaxOps = 32;
+
+/// @brief Runs a chain of elementwise ops of one length as a single parallel loop over small chunks, so
+/// each chunk stays in L1 across the chain and the chain pays for one fork and join instead of one per op.
+void RunFused(Backend& be, const Op* const* run, size_t count, size_t n)
+{
+  float coef[kFuseMaxOps];
+  for (size_t k = 0; k < count; ++k)
+    coef[k] = run[k]->Coef();
+  const ptrdiff_t chunks = (ptrdiff_t)((n + kFuseChunk - 1) / kFuseChunk);
+#pragma omp parallel for schedule(static)
+  for (ptrdiff_t c = 0; c < chunks; ++c)
+  {
+    const size_t off = (size_t)c * kFuseChunk;
+    const size_t len = std::min(kFuseChunk, n - off);
+    for (size_t k = 0; k < count; ++k)
+      ExecRange(be, *run[k], off, len, coef[k]);
+  }
+}
+
+void Run(Backend& be, const std::vector<Op>& ops, bool first, bool fuse)
+{
+  auto skipped = [first](const Op& op)
+  { return (op.skipFirst && first) || (op.guard && *op.guard == 0.0f) || (op.guard2 && *op.guard2 == 0.0f); };
+  for (size_t i = 0; i < ops.size(); ++i)
+  {
+    const Op& op = ops[i];
+    if (skipped(op))
       continue;
+    if (fuse && op.n >= kFuseMinElems && IsElementwise(op))
+    {
+      const Op* run[kFuseMaxOps];
+      size_t count = 0, j = i;
+      for (; j < ops.size() && count < kFuseMaxOps; ++j)
+      {
+        if (skipped(ops[j]))
+          continue;
+        if (!IsElementwise(ops[j]) || ops[j].n != op.n)
+          break;
+        run[count++] = &ops[j];
+      }
+      if (count > 1)
+      {
+        RunFused(be, run, count, op.n);
+        i = j - 1;
+        continue;
+      }
+    }
     switch (op.kind)
     {
     case OpKind::Zero:
@@ -155,6 +258,13 @@ void Run(Backend& be, const std::vector<Op>& ops, bool first)
           op.tA, op.tB, op.M, op.N, op.K, op.Coef(), op.a, lda, op.b, ldb, op.beta, op.dst, op.N);
       break;
     }
+    case OpKind::MatMulPackedB:
+      be.MatMulPackedB(op.tA, op.M, op.N, op.K, op.a, op.tA ? op.M : op.K, op.d, op.tB ? op.K : op.N, op.beta,
+                       op.dst, op.N);
+      break;
+    case OpKind::PackB:
+      be.PackB(op.tB, op.M, op.N, op.K, op.b, op.tB ? op.K : op.N, op.dst);
+      break;
     case OpKind::AddBias:
       be.AddBiasBroadcast(op.dst, op.a, (size_t)op.M, op.n);
       break;
@@ -317,7 +427,7 @@ struct GraphModel::Impl
   std::vector<int> order;
   std::vector<float*> prev;
   std::map<int, std::vector<int>> temporalInto;
-  std::vector<Op> carry, resetStream;
+  std::vector<Op> carry, resetStream, pack;
   bool updatesInside = false;
   bool fullReset = false;
   CompileReport report;
@@ -336,6 +446,7 @@ struct GraphModel::Impl
   /// Removes the pre-activation copies that nothing reads.
   void DropUnreadPre();
   void FuseBiasActivation();
+  void PackWeights();
   bool Cached(int s) const;
   float* Temp(size_t elems);
   float* Persistent(size_t elems);
@@ -697,7 +808,7 @@ std::vector<Op>& GraphModel::Impl::Program(Phase phase)
 
 std::vector<std::vector<Op>*> GraphModel::Impl::Programs()
 {
-  std::vector<std::vector<Op>*> all{&reset, &project, &terminalError, &settle, &feedback, &update, &seat, &carry, &resetStream};
+  std::vector<std::vector<Op>*> all{&reset, &project, &terminalError, &settle, &feedback, &update, &seat, &carry, &resetStream, &pack};
   for (Job& j : jobs)
     all.push_back(&j.ops);
   return all;
@@ -833,6 +944,36 @@ void GraphModel::Impl::FuseBiasActivation()
       bias.kind = OpKind::BiasAct, bias.act = act.act;
       program->erase(program->begin() + i + 1);
     }
+}
+
+/// @brief Weights stay fixed through the settling loop, so a big product whose B operand is a weight is
+/// packed once before the loop and the loop reuses it instead of repacking on every step.
+void GraphModel::Impl::PackWeights()
+{
+  constexpr double kMinFlops = 2.0e7;
+  if (!backend->SupportsPackedB() || updatesInside)
+    return;
+  std::set<const float*> weights;
+  for (const auto& [name, p] : param)
+    weights.insert(p);
+  std::map<std::tuple<const float*, bool, int, int, int>, float*> packedOf;
+  for (Op& op : settle)
+  {
+    if (op.kind != OpKind::MatMul || op.tA || op.scalar || op.c0 != 1.0f || !weights.count(op.b) ||
+        2.0 * op.M * op.N * op.K < kMinFlops)
+      continue;
+    const auto key = std::make_tuple(op.b, op.tB, op.M, op.N, op.K);
+    float*& packed = packedOf[key];
+    if (!packed)
+    {
+      persistentElems = (persistentElems + 15) / 16 * 16;
+      packed = Persistent(backend->PackedBFloats(op.M, op.N, op.K));
+      pack.emplace_back();
+      Op& p = pack.back();
+      p.kind = OpKind::PackB, p.tB = op.tB, p.M = op.M, p.N = op.N, p.K = op.K, p.b = op.b, p.dst = packed;
+    }
+    op.kind = OpKind::MatMulPackedB, op.d = packed;
+  }
 }
 
 void GraphModel::Impl::Plan()
@@ -1055,6 +1196,11 @@ size_t Builder::LocalElems(int state) const
   return m.FullElems(state);
 }
 
+bool Builder::ErrorIsItsOwnGradient(int state) const
+{
+  return m.PredAct(state) == ActivationType::LINEAR && !m.Pooled(state);
+}
+
 void Builder::ErrorTimesDerivative(Phase phase, int state, const float* err, float* dst)
 {
   const ActivationType act = m.PredAct(state);
@@ -1067,6 +1213,12 @@ void Builder::ErrorTimesDerivative(Phase phase, int state, const float* err, flo
     up.pool = m.poolOf[state], up.M = Batch(), up.a = const_cast<float*>(err), up.dst = unpooled;
     up.index = reinterpret_cast<int*>(m.poolIndex[state]);
     err = unpooled;
+  }
+  if (act == ActivationType::LINEAR)
+  {
+    Op& copy = Emit(phase, OpKind::Copy);
+    copy.dst = dst, copy.a = const_cast<float*>(err), copy.n = count;
+    return;
   }
   const bool residual = std::any_of(
       m.inEdges[state].begin(), m.inEdges[state].end(), [&](int i) { return m.spec.edges[i].residual; });
@@ -1448,7 +1600,7 @@ void GraphModel::Impl::Summarize()
     p.ops = v.size();
     for (const Op& o : v)
     {
-      if (o.kind == OpKind::MatMul)
+      if (o.kind == OpKind::MatMul || o.kind == OpKind::MatMulPackedB)
         p.flops += 2.0 * o.M * o.N * o.K;
       p.bytesMoved += sizeof(float) * OpElements(o);
     }
@@ -1481,6 +1633,7 @@ GraphModel::GraphModel(const GraphSpec& spec, size_t batchSize, DeviceType devic
   m.Compile();
   m.DropUnreadPre();
   m.FuseBiasActivation();
+  m.PackWeights();
   m.Plan();
   m.Summarize();
 
@@ -1566,7 +1719,7 @@ void GraphModel::GetParam(const std::string& name, float* dst, size_t n) const
 
 void GraphModel::ResetStream()
 {
-  Run(*impl->backend, impl->resetStream, true);
+  Run(*impl->backend, impl->resetStream, true, impl->device == DeviceType::DEVICE_CPU);
 }
 
 void GraphModel::Predict(const float* x, float* out, bool advance)
@@ -1577,10 +1730,10 @@ void GraphModel::Predict(const float* x, float* out, bool advance)
   DynamicThread((int)m.batch);
 
   m.backend->CopyFromHost(m.z.front(), x, m.Elems(0));
-  Run(*m.backend, m.project, true);
+  Run(*m.backend, m.project, true, m.device == DeviceType::DEVICE_CPU);
   m.backend->CopyToHost(out, m.mu[last], m.Elems(last));
   if (advance)
-    Run(*m.backend, m.carry, true);
+    Run(*m.backend, m.carry, true, m.device == DeviceType::DEVICE_CPU);
 }
 
 const GraphSpec& GraphModel::Spec() const noexcept
@@ -1657,28 +1810,30 @@ float GraphModel::Energy() const
 void GraphModel::Seat()
 {
   DenormalGuard denormals;
-  Run(*impl->backend, impl->seat, true);
+  Run(*impl->backend, impl->seat, true, impl->device == DeviceType::DEVICE_CPU);
 }
 
 void GraphModel::Impl::RunStep(int inferenceSteps)
 {
   if (inferenceSteps < 1 || fullReset)
-    Run(*backend, reset, true);
-  Run(*backend, project, true);
-  Run(*backend, terminalError, true);
+    Run(*backend, reset, true, device == DeviceType::DEVICE_CPU);
+  Run(*backend, project, true, device == DeviceType::DEVICE_CPU);
+  Run(*backend, terminalError, true, device == DeviceType::DEVICE_CPU);
   if (spec.compat.feedbackBeforeSettle)
-    Run(*backend, feedback, true);
+    Run(*backend, feedback, true, device == DeviceType::DEVICE_CPU);
+  if (inferenceSteps > 0)
+    Run(*backend, pack, true, device == DeviceType::DEVICE_CPU);
   for (int k = 0; k < inferenceSteps; ++k)
   {
-    Run(*backend, settle, k == 0);
+    Run(*backend, settle, k == 0, device == DeviceType::DEVICE_CPU);
     if (updatesInside)
-      Run(*backend, update, true);
+      Run(*backend, update, true, device == DeviceType::DEVICE_CPU);
   }
   if (!spec.compat.feedbackBeforeSettle)
-    Run(*backend, feedback, true);
+    Run(*backend, feedback, true, device == DeviceType::DEVICE_CPU);
   if (!updatesInside)
-    Run(*backend, update, true);
-  Run(*backend, carry, true);
+    Run(*backend, update, true, device == DeviceType::DEVICE_CPU);
+  Run(*backend, carry, true, device == DeviceType::DEVICE_CPU);
 }
 
 void GraphModel::TrainStep(const float* x, const float* y, int inferenceSteps)
@@ -1717,7 +1872,7 @@ void GraphModel::TrainStep(const float* x, const float* y, int inferenceSteps)
   ++m.steps;
   for (const auto& job : m.jobs)
     if (m.steps % job.every == 0)
-      Run(*m.backend, job.ops, true);
+      Run(*m.backend, job.ops, true, m.device == DeviceType::DEVICE_CPU);
 }
 
 const CompileReport& GraphModel::Report() const noexcept

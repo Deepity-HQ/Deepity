@@ -16,7 +16,7 @@ For install/build instructions, see the
 import numpy as np
 import deepity as dy
 
-net = dy.GraphFullPCN(
+net = dy.FullPCN(
     dy.Linear(2, 16), dy.TanH(),
     dy.Linear(16, 1),
     batch_size=4,
@@ -37,14 +37,14 @@ Each class compiles a graph and exposes a common `configure()` / `train_step()` 
 `fit()` surface. `Graph` itself is the general builder.
 
 - @ref deepity.graph.Graph "Graph": the general builder, see [Building a network with Graph](graph-model.md)
-- @ref deepity.GraphFullPCN.GraphFullPCN "GraphFullPCN": direct feedback plus opt-in muPC scaling,
+- @ref deepity.FullPCN.FullPCN "FullPCN": direct feedback plus opt-in muPC scaling,
   residual connections, iPC, ePC, momentum and cross-entropy, every extra OFF by default
-- @ref deepity.GraphSimplePCN.GraphSimplePCN "GraphSimplePCN": plain Gaussian energy, no feedback weights
-- @ref deepity.GraphSequentialPCN.GraphSequentialPCN "GraphSequentialPCN": sequential layer updates
-- @ref deepity.GraphDKPPCN.GraphDKPPCN "GraphDKPPCN": Direct Kolen-Pollack feedback with a feedback step before settling
-- @ref deepity.GraphGaussSeidelPCN.GraphGaussSeidelPCN "GraphGaussSeidelPCN": sequential layer sweeps
-- @ref deepity.GraphConvolutionalPCN.GraphConvolutionalPCN "GraphConvolutionalPCN" /
-  @ref deepity.GraphSimpleConvolutionalPCN.GraphSimpleConvolutionalPCN "GraphSimpleConvolutionalPCN": convolutional
+- @ref deepity.SimplePCN.SimplePCN "SimplePCN": plain Gaussian energy, no feedback weights
+- @ref deepity.SequentialPCN.SequentialPCN "SequentialPCN": sequential layer updates
+- @ref deepity.DKPPCN.DKPPCN "DKPPCN": Direct Kolen-Pollack feedback with a feedback step before settling
+- @ref deepity.GaussSeidelPCN.GaussSeidelPCN "GaussSeidelPCN": sequential layer sweeps
+- @ref deepity.ConvolutionalPCN.ConvolutionalPCN "ConvolutionalPCN" /
+  @ref deepity.SimpleConvolutionalPCN.SimpleConvolutionalPCN "SimpleConvolutionalPCN": convolutional
 
 Saved models load with `GraphNetwork.load(path, batch_size, device)`.
 

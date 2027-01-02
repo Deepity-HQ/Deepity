@@ -49,7 +49,7 @@ when you make the object, not when you compile.
 The batch size is fixed at compile time, so every `train_step` and `predict` takes exactly that many rows.
 Arrays are float32 and `[batch, width]`. A wrong size raises `ValueError` and names both sizes.
 
-Set `OMP_WAIT_POLICY=PASSIVE GOMP_SPINCOUNT=0` before running on CPU, or it is very slow.
+On builds without MKL, importing `deepity` sets `OMP_PLACES`, `OMP_PROC_BIND` and `OMP_WAIT_POLICY` for you. Set them yourself before the import to use other values. MKL builds are left unpinned.
 
 ## Model
 
@@ -59,10 +59,10 @@ Set `OMP_WAIT_POLICY=PASSIVE GOMP_SPINCOUNT=0` before running on CPU, or it is v
 
 ## The layer-list constructor
 
-The `Graph*PCN` classes take a list of layers and build a `Graph` from it. `GraphFullPCN` is the general one:
+The network classes (`FullPCN`, `SimplePCN`, `SequentialPCN`, `DKPPCN`, `GaussSeidelPCN`, `ConvolutionalPCN` and `SimpleConvolutionalPCN`) take a list of layers and build a `Graph` from it. `FullPCN` is the general one:
 
 ```python
-net = dp.GraphFullPCN(dp.Linear(2, 16), dp.TanH(), dp.Linear(16, 1), batch_size=4)
+net = dp.FullPCN(dp.Linear(2, 16), dp.TanH(), dp.Linear(16, 1), batch_size=4)
 net.configure(learning_rate=0.1, feedback_rate=0.1, lmbda=0.0)
 net.fit(X, Y, epochs=3000, inference_steps=20)
 net.predict(X)
@@ -76,29 +76,29 @@ asynchronous.
 
 The other classes share that constructor and `configure()` call:
 
-- `GraphSimplePCN`: plain Gaussian energy, no feedback weights, and `train_step(X, Y, steps)`. A layer predicts
+- `SimplePCN`: plain Gaussian energy, no feedback weights, and `train_step(X, Y, steps)`. A layer predicts
   the next as `W act(z) + b`, so an `Activation` after a `Linear` applies to that layer's output belief, and the
   last layer is linear (an `Activation` after the last `Linear` raises). Hidden beliefs start at zero and the
   weights learn from the last settling step. `predict` is one forward pass, the fixed point that settling
   approaches as `steps` grows. It takes `use_mu_pc_scaling`, `use_momentum`, `center_weights`,
   `use_cross_entropy` and the SGD/Adam/AdamW optimizers.
-- `GraphSequentialPCN`: every hidden state learns a per-unit error precision (`precision_rate`), the weights
+- `SequentialPCN`: every hidden state learns a per-unit error precision (`precision_rate`), the weights
   learn from the last settling step, and hidden beliefs start at zero. `configure(projection=True)` starts them
   at the forward prediction and updates the precisions first. A precision that keeps learning can diverge on
   small problems such as XOR; `precision_rate=0.0` holds it at 1.
-- `GraphDKPPCN`: a feedback step runs before each settling loop (`g.feedback(..., before_settle=True)`), with
+- `DKPPCN`: a feedback step runs before each settling loop (`g.feedback(..., before_settle=True)`), with
   `psi_rule="kp"` or `"dfp"`, a separate `psi_optimizer` and `psi_decay`. The batch size defaults to 64. The
   feedback matrices have no weight decay unless `g.feedback(decay=...)` sets one.
-- `GraphGaussSeidelPCN`: every edge below the output sends its error back through a fixed random matrix instead
+- `GaussSeidelPCN`: every edge below the output sends its error back through a fixed random matrix instead
   of `W^T` (`g.connect(..., random_feedback=True)`), and the weights learn from errors recomputed after the last
   belief update (`g.update_from_fresh_errors()`). The graph runs `steps - 1` belief updates from a zero start,
   because the first update has no error yet. `configure(projection=True)` starts at the forward prediction.
-- `GraphConvolutionalPCN(*layers, input_shape=(c, h, w), batch_size=...)`: a stack of `Convolution` and
+- `ConvolutionalPCN(*layers, input_shape=(c, h, w), batch_size=...)`: a stack of `Convolution` and
   `Activation` layers whose last convolution is the output, with square or rectangular kernels. With
   `precision_rate > 0` every hidden state learns a per-unit error precision after each step, from errors
   recomputed with the new weights. `projection=True` starts at the forward prediction. Weight centering works
   on convolution weights, row per output channel.
-- `GraphSimpleConvolutionalPCN`: the same without precision, with the SGD, Adam and AdamW optimizers.
+- `SimpleConvolutionalPCN`: the same without precision, with the SGD, Adam and AdamW optimizers.
 
 `predict` is one forward pass in every class.
 

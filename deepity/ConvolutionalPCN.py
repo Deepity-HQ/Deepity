@@ -1,4 +1,4 @@
-"""ConvolutionalPCN on the graph model: the same layer-list constructor and configure() call, compiled from a Graph."""
+"""ConvolutionalPCN: a layer-list constructor and a configure() call, compiled from a Graph."""
 
 from __future__ import annotations
 
@@ -10,8 +10,8 @@ import numpy.typing as npt
 from ._backend import dy
 from ._interop import InputArray
 from .graph import SGD, Graph
-from .GraphFullPCN import _OPTIMIZERS
-from .GraphFullPCN import GraphFullPCN
+from .FullPCN import _OPTIMIZERS
+from .FullPCN import FullPCN
 from .layer import Activation, Convolution, Layer
 
 
@@ -36,18 +36,16 @@ def _conv_stack(architecture: tuple, input_shape: tuple) -> list[tuple[Convoluti
     return stack
 
 
-class GraphConvolutionalPCN(GraphFullPCN):
-    """ConvolutionalPCN built on `Graph`: every hidden convolution state can learn a per-unit error precision.
+class ConvolutionalPCN(FullPCN):
+    """ConvolutionalPCN: every hidden convolution state can learn a per-unit error precision.
 
-    The last convolution's output is the network's output. Hidden beliefs start at zero
-    (`ConvolutionalPCN.train_step`), or with `projection=True` at the forward prediction
-    (`train_step_with_projection`); the class trains one way only. The weights learn from the last settling step
-    as it was. With `precision_rate > 0` every step also updates the precisions from errors recomputed with the
-    new weights, which is `train_step` followed by `update_precision()`. `predict` is one forward pass, which is what
-    `predict_with_projection` returns. Supported: SGD, cross-entropy, weight centering, CPU and CUDA (float32).
+    The last convolution's output is the network's output. Hidden beliefs start at zero, or at
+    the forward prediction with `projection=True`. The weights learn from the last settling step as it was. With
+    `precision_rate > 0` every step also updates the precisions from errors recomputed with the new weights.
+    `predict` is one forward pass. Supported: SGD, cross-entropy, weight centering, CPU and CUDA (float32).
     `train_step` returns the energy (`energy=False` turns it off), see `Graph.track_energy`.
 
-        net = GraphConvolutionalPCN(Convolution(4, 3, 3, 1, 1, 1, 1), TanH(), Convolution(3, 3, 3, 2, 2, 1, 1),
+        net = ConvolutionalPCN(Convolution(4, 3, 3, 1, 1, 1, 1), TanH(), Convolution(3, 3, 3, 2, 2, 1, 1),
                                     input_shape=(2, 6, 6), batch_size=4).configure(learning_rate=0.01)
         net.train_step(X, Y, steps=20)
     """
@@ -74,7 +72,7 @@ class GraphConvolutionalPCN(GraphFullPCN):
         projection: bool = False,
         seed: Optional[int] = None,
         energy: bool = True,
-    ) -> "GraphConvolutionalPCN":
+    ) -> "ConvolutionalPCN":
         """Builds the graph and compiles it for `batch_size`. Returns the network."""
         return self._build(SGD(lr=learning_rate, decay=lmbda), inference_rate, precision_rate, center_weights,
                            use_cross_entropy, projection, seed, energy)

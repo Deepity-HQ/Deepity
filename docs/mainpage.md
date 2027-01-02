@@ -44,7 +44,7 @@ for _ in range(3000):
 print(model.predict(X))
 @endcode
 
-The layer-list classes (`GraphFullPCN`, `GraphSimplePCN` and the others) build a graph from a list of
+The layer-list classes (`FullPCN`, `SimplePCN` and the others) build a graph from a list of
 layers. See the [pydeepity API reference](python/index.html).
 
 @section architecture Core Architecture

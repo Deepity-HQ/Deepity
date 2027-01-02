@@ -1,4 +1,4 @@
-"""GraphConvolutionalPCN: training, refusals, options, save and load."""
+"""ConvolutionalPCN: training, refusals, options, save and load."""
 import os
 import sys
 
@@ -28,12 +28,12 @@ def stack(kind):
 
 HP = dict(learning_rate=1e-2, inference_rate=0.1, lmbda=1e-3)
 
-net = dp.GraphConvolutionalPCN(*stack("two"), input_shape=SHAPE, batch_size=4)
+net = dp.ConvolutionalPCN(*stack("two"), input_shape=SHAPE, batch_size=4)
 try:
     net.train_step(np.zeros((4, 72), np.float32), np.zeros((4, 27), np.float32))
     check("training before configure() raises", False)
 except RuntimeError as e:
-    check("training before configure() raises", "GraphConvolutionalPCN" in str(e))
+    check("training before configure() raises", "ConvolutionalPCN" in str(e))
 net.configure(learning_rate=0.01, lmbda=0.0, seed=1)
 x = np.random.default_rng(0).normal(size=(4, 72)).astype(np.float32)
 y = np.random.default_rng(1).normal(size=(4, 27)).astype(np.float32)
@@ -48,8 +48,8 @@ back = dp.GraphNetwork.load(path, batch_size=4)
 check("a saved model loads and predicts the same", np.abs(back.predict(x) - net.predict(x)).max() < 1e-6)
 os.remove(path)
 
-for label, f in (("a first layer that is not a convolution", lambda: dp.GraphConvolutionalPCN(dp.Linear(4, 2), input_shape=SHAPE, batch_size=2)),
-                 ("a kernel larger than the input", lambda: dp.GraphConvolutionalPCN(dp.Convolution(2, 9, 9), input_shape=SHAPE, batch_size=2)),
+for label, f in (("a first layer that is not a convolution", lambda: dp.ConvolutionalPCN(dp.Linear(4, 2), input_shape=SHAPE, batch_size=2)),
+                 ("a kernel larger than the input", lambda: dp.ConvolutionalPCN(dp.Convolution(2, 9, 9), input_shape=SHAPE, batch_size=2)),
                  ("a configured network configured again", lambda: net.configure())):
     try:
         f()

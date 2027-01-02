@@ -1,4 +1,4 @@
-"""GraphSequentialPCN: training, refusals, options, save and load."""
+"""SequentialPCN: training, refusals, options, save and load."""
 import os
 import sys
 
@@ -31,7 +31,7 @@ HP = dict(learning_rate=1e-2, inference_rate=0.1, precision_rate=5e-2, lmbda=1e-
 
 
 def trained(**kw):
-    n = dp.GraphSequentialPCN(*layers(S, A), batch_size=4).configure(**{"seed": 1, "learning_rate": 5e-2, "precision_rate": 5e-2, **kw})
+    n = dp.SequentialPCN(*layers(S, A), batch_size=4).configure(**{"seed": 1, "learning_rate": 5e-2, "precision_rate": 5e-2, **kw})
     r = np.random.default_rng(0)
     for _ in range(5):
         n.train_step(r.standard_normal((4, 6)).astype(np.float32), r.standard_normal((4, 3)).astype(np.float32), 3)
@@ -52,22 +52,22 @@ x = np.random.default_rng(3).standard_normal((4, 6)).astype(np.float32)
 check("a saved model loads and predicts the same", np.abs(back.predict(x) - plain.predict(x)).max() < 1e-6)
 os.remove(path)
 
-net = dp.GraphSequentialPCN(dp.Linear(2, 16), dp.TanH(), dp.Linear(16, 1), batch_size=4)
+net = dp.SequentialPCN(dp.Linear(2, 16), dp.TanH(), dp.Linear(16, 1), batch_size=4)
 try:
     net.train_step(np.zeros((4, 2), np.float32), np.zeros((4, 1), np.float32))
     check("training before configure() raises", False)
 except RuntimeError as e:
-    check("training before configure() raises", "GraphSequentialPCN" in str(e))
+    check("training before configure() raises", "SequentialPCN" in str(e))
 net.configure(learning_rate=0.05, inference_rate=0.1, lmbda=0.0, precision_rate=0.0, seed=1)
 X = np.array([[0, 0], [0, 1], [1, 0], [1, 1]], dtype=np.float32)
 Y = np.array([[0], [1], [1], [0]], dtype=np.float32)
 net.fit(np.tile(X, (50, 1)), np.tile(Y, (50, 1)), epochs=100, inference_steps=50, shuffle=False, verbose=False)
 check("fit() trains XOR", np.abs(net.predict(X) - Y).max() < 0.3)
 
-for label, f in (("a mismatched layer pair", lambda: dp.GraphSequentialPCN(dp.Linear(2, 4), dp.Linear(5, 1))),
+for label, f in (("a mismatched layer pair", lambda: dp.SequentialPCN(dp.Linear(2, 4), dp.Linear(5, 1))),
                  ("a configured network configured again", lambda: net.configure()),
                  ("a feedback rate", lambda: net.set_feedback_rate(0.1)),
-                 ("an unknown optimizer", lambda: dp.GraphSequentialPCN(dp.Linear(2, 4), batch_size=2).configure(optimizer="lion"))):
+                 ("an unknown optimizer", lambda: dp.SequentialPCN(dp.Linear(2, 4), batch_size=2).configure(optimizer="lion"))):
     try:
         f()
         check(label + " raises", False)

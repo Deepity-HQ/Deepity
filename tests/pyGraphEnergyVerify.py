@@ -47,7 +47,7 @@ x = rng.standard_normal((B, 6)).astype(np.float32)
 y = rng.standard_normal((B, 3)).astype(np.float32)
 frozen = dict(learning_rate=0.0, lmbda=0.0)
 
-for label, cls, extra in (("GraphFullPCN", dp.GraphFullPCN, dict(feedback_rate=0.0)), ("GraphDKPPCN", dp.GraphDKPPCN, dict(feedback_rate=0.0))):
+for label, cls, extra in (("FullPCN", dp.FullPCN, dict(feedback_rate=0.0)), ("DKPPCN", dp.DKPPCN, dict(feedback_rate=0.0))):
     net = cls(*lin(), batch_size=B).configure(seed=2, **frozen, **extra)
     for i in range(3):
         net.model.raw.set_param(f"b{i}", rng.standard_normal(net.model.raw.param_size(f"b{i}")).astype(np.float32) * 0.2)
@@ -56,8 +56,8 @@ for label, cls, extra in (("GraphFullPCN", dp.GraphFullPCN, dict(feedback_rate=0
     check(f"{label}: no settling from the forward prediction measures only the output error ({got:.4f} vs {want:.4f})",
           abs(got - want) < 1e-3 * max(1.0, want))
 
-for label, cls in (("GraphSimplePCN", dp.GraphSimplePCN), ("GraphSequentialPCN", dp.GraphSequentialPCN)):
-    kw = dict(**frozen, seed=2) if cls is dp.GraphSimplePCN else dict(**frozen, precision_rate=0.0, seed=2)
+for label, cls in (("SimplePCN", dp.SimplePCN), ("SequentialPCN", dp.SequentialPCN)):
+    kw = dict(**frozen, seed=2) if cls is dp.SimplePCN else dict(**frozen, precision_rate=0.0, seed=2)
     net = cls(dp.Linear(6, 8), dp.Linear(8, 3), batch_size=B).configure(**kw)
     raw = net.model.raw
     w0, w1 = (raw.get_param("W0").reshape(8, 6), raw.get_param("W1").reshape(3, 8))
@@ -80,23 +80,23 @@ cv = lambda: (dp.Convolution(4, 3, 3, 1, 1, 1, 1), dp.TanH(), dp.Convolution(3, 
 cx = np.random.default_rng(0).normal(size=(4, 72)).astype(np.float32)
 cy = np.random.default_rng(1).normal(size=(4, 27)).astype(np.float32)
 for label, net, xb, yb, steps in (
-        ("GraphFullPCN", dp.GraphFullPCN(*xor(), batch_size=4).configure(learning_rate=0.1, lmbda=0.0, seed=1), X, Y, 20),
-        ("GraphSimplePCN", dp.GraphSimplePCN(*xor(), batch_size=4).configure(learning_rate=0.05, lmbda=0.0, seed=1), X, Y, 50),
-        ("GraphSequentialPCN", dp.GraphSequentialPCN(*xor(), batch_size=4).configure(learning_rate=0.05, lmbda=0.0, precision_rate=0.0, seed=1), X, Y, 50),
-        ("GraphDKPPCN", dp.GraphDKPPCN(*xor(), batch_size=4).configure(learning_rate=0.1, feedback_rate=0.01, lmbda=0.0, seed=1), X, Y, 1),
-        ("GraphGaussSeidelPCN", dp.GraphGaussSeidelPCN(*xor(), batch_size=4).configure(learning_rate=0.05, lmbda=0.0, seed=1), X, Y, 50),
-        ("GraphConvolutionalPCN", dp.GraphConvolutionalPCN(*cv(), input_shape=SHAPE, batch_size=4).configure(learning_rate=0.01, lmbda=0.0, seed=1), cx, cy, 5),
-        ("GraphSimpleConvolutionalPCN", dp.GraphSimpleConvolutionalPCN(*cv(), input_shape=SHAPE, batch_size=4).configure(learning_rate=0.01, lmbda=0.0, seed=1), cx, cy, 5)):
+        ("FullPCN", dp.FullPCN(*xor(), batch_size=4).configure(learning_rate=0.1, lmbda=0.0, seed=1), X, Y, 20),
+        ("SimplePCN", dp.SimplePCN(*xor(), batch_size=4).configure(learning_rate=0.05, lmbda=0.0, seed=1), X, Y, 50),
+        ("SequentialPCN", dp.SequentialPCN(*xor(), batch_size=4).configure(learning_rate=0.05, lmbda=0.0, precision_rate=0.0, seed=1), X, Y, 50),
+        ("DKPPCN", dp.DKPPCN(*xor(), batch_size=4).configure(learning_rate=0.1, feedback_rate=0.01, lmbda=0.0, seed=1), X, Y, 1),
+        ("GaussSeidelPCN", dp.GaussSeidelPCN(*xor(), batch_size=4).configure(learning_rate=0.05, lmbda=0.0, seed=1), X, Y, 50),
+        ("ConvolutionalPCN", dp.ConvolutionalPCN(*cv(), input_shape=SHAPE, batch_size=4).configure(learning_rate=0.01, lmbda=0.0, seed=1), cx, cy, 5),
+        ("SimpleConvolutionalPCN", dp.SimpleConvolutionalPCN(*cv(), input_shape=SHAPE, batch_size=4).configure(learning_rate=0.01, lmbda=0.0, seed=1), cx, cy, 5)):
     first = net.train_step(xb, yb, steps)
     for _ in range(300):
         last = net.train_step(xb, yb, steps)
     check(f"{label}: the energy is finite and falls with training ({first:.3f} -> {last:.3f})", np.isfinite(last) and last < first)
 
 # what the readout refuses, and the switch
-net = dp.GraphFullPCN(*xor(), batch_size=4).configure(energy=False)
+net = dp.FullPCN(*xor(), batch_size=4).configure(energy=False)
 check("energy=False turns the readout off", net.train_step(X, Y, 1) is None)
-check("cross-entropy turns it off instead of raising", dp.GraphFullPCN(*xor(), batch_size=4).configure(use_cross_entropy=True).train_step(X, Y, 1) is None)
-check("ePC turns it off instead of raising", dp.GraphFullPCN(*xor(), batch_size=4).configure(use_epc=True).train_step(X, Y, 1) is None)
+check("cross-entropy turns it off instead of raising", dp.FullPCN(*xor(), batch_size=4).configure(use_cross_entropy=True).train_step(X, Y, 1) is None)
+check("ePC turns it off instead of raising", dp.FullPCN(*xor(), batch_size=4).configure(use_epc=True).train_step(X, Y, 1) is None)
 for label, build in (("ePC", lambda: dp.Graph(0.1, epc=True).track_energy()),):
     try:
         build()
@@ -113,7 +113,7 @@ try:
     check("a cross-entropy output is refused by the engine", False)
 except ValueError as e:
     check("a cross-entropy output is refused by the engine", "cross-entropy" in str(e))
-plain = dp.GraphFullPCN(*xor(), batch_size=4).configure(energy=False)
+plain = dp.FullPCN(*xor(), batch_size=4).configure(energy=False)
 try:
     plain.model.raw.energy()
     check("reading an energy that was not compiled raises", False)
@@ -121,7 +121,7 @@ except Exception as e:
     check("reading an energy that was not compiled raises", "energy" in str(e))
 
 path = os.path.join(os.environ.get("TMPDIR", "/tmp"), "graph_energy_verify.dpm")
-net = dp.GraphSimplePCN(*xor(), batch_size=4).configure(learning_rate=0.05, seed=1)
+net = dp.SimplePCN(*xor(), batch_size=4).configure(learning_rate=0.05, seed=1)
 net.train_step(X, Y, 3)
 net.save(path)
 back = dp.GraphNetwork.load(path, batch_size=4)

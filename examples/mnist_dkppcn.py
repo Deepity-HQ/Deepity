@@ -1,19 +1,14 @@
-"""MNIST with GraphDKPPCN (784-512-10, batch 1000).
+"""MNIST with DKPPCN (784-512-10, batch 1000).
 
 Usage: python examples/mnist_dkppcn.py [seed] [epochs] [inference_steps] [cpu|cuda]
 """
-import os
-
-os.environ.setdefault("OMP_WAIT_POLICY", "PASSIVE")
-os.environ.setdefault("GOMP_SPINCOUNT", "0")
-
 import sys
 from time import perf_counter
 
 import numpy as np
 from mnist_data import load_mnist
 
-from deepity import GraphDKPPCN
+from deepity import DKPPCN
 from deepity.layer import Linear, Sigmoid
 
 
@@ -44,7 +39,7 @@ def main() -> None:
 
     print(f"\nBuilding network (784->512->10), seed={SEED}, device={DEVICE}...")
 
-    net = GraphDKPPCN(
+    net = DKPPCN(
         Linear(784, 512),
         Linear(512, 10),
         Sigmoid(),
@@ -61,7 +56,7 @@ def main() -> None:
     )
 
     print(f"\n*** FULL DKP-PC RUN ***")
-    print(f"Training GraphDKPPCN: {EPOCHS} epochs, inference_steps={INFERENCE_STEPS}, ")
+    print(f"Training DKPPCN: {EPOCHS} epochs, inference_steps={INFERENCE_STEPS}, ")
     print(f"lr={LR} (warmup+cosine), ir={IR}, fl={FL} (per-batch decay {FL_DECAY_PER_BATCH}), lmbda={LMBDA}...\n")
 
     rng = np.random.default_rng(SEED)
@@ -132,7 +127,7 @@ def main() -> None:
 
     test_acc = 100.0 * correct / total
     print(f"\n=== Result ===")
-    print(f"GraphDKPPCN test accuracy: {test_acc:.2f}%")
+    print(f"DKPPCN test accuracy: {test_acc:.2f}%")
     print(f"Train time: {train_time:.1f}s")
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 import numpy as np
 import os
-from deepity import GraphSimplePCN
+from deepity import SimplePCN
 from deepity.layer import Linear, Sigmoid
 
 N_BATCHES = 20  # enough to exercise every activation type, both
@@ -51,7 +51,7 @@ def main():
 
     # The architecture ends on a Linear with no activation, so the sigmoid
     # coverage goes on the two hidden layers.
-    net = GraphSimplePCN(
+    net = SimplePCN(
         Linear(784, 512), Sigmoid(),
         Linear(512, 512), Sigmoid(),
         Linear(512, 10),

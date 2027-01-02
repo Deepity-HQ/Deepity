@@ -1,4 +1,4 @@
-"""GraphFullPCN: training, refusals, options, save and load."""
+"""FullPCN: training, refusals, options, save and load."""
 import os
 import sys
 
@@ -28,7 +28,7 @@ def layers(sizes, acts):
 S, A = [6, 8, 8, 3], ["tanh", "tanh", "linear"]
 
 def trained(**kw):
-    n = dp.GraphFullPCN(*layers(S, A), batch_size=4).configure(seed=1, learning_rate=5e-2, feedback_rate=2e-2, **kw)
+    n = dp.FullPCN(*layers(S, A), batch_size=4).configure(seed=1, learning_rate=5e-2, feedback_rate=2e-2, **kw)
     for name in n.model.spec["params"]:
         n.model.raw.set_param(name, np.full(n.model.raw.param_size(name), 0.1, np.float32) * (1 + np.arange(n.model.raw.param_size(name)) % 3))
     r = np.random.default_rng(0)
@@ -42,7 +42,7 @@ check("momentum changes the result", np.abs(plain.model.raw.get_param("W0") - sm
 check("centered rows have zero mean", all(np.abs(centered.model.raw.get_param(f"W{i}").reshape(centered.model.spec["params"][f"W{i}"]).mean(axis=1)).max() < 1e-6 for i in range(3)))
 check("uncentered rows do not", np.abs(plain.model.raw.get_param("W0").reshape(8, 6).mean(axis=1)).max() > 1e-4)
 
-net = dp.GraphFullPCN(dp.Linear(2, 16), dp.TanH(), dp.Linear(16, 1), batch_size=4)
+net = dp.FullPCN(dp.Linear(2, 16), dp.TanH(), dp.Linear(16, 1), batch_size=4)
 try:
     net.train_step(np.zeros((4, 2), np.float32), np.zeros((4, 1), np.float32))
     check("training before configure() raises", False)
@@ -56,11 +56,11 @@ check("fit() trains XOR", np.abs(net.predict(X) - Y).max() < 0.3)
 check("fit() leaves the learning rate as it was", net._learning_rate == 0.1)
 for label, kw in (("bidirectional PC", {"use_bpc": True}),):
     try:
-        dp.GraphFullPCN(dp.Linear(2, 4), dp.Linear(4, 1), batch_size=2).configure(**kw)
+        dp.FullPCN(dp.Linear(2, 4), dp.Linear(4, 1), batch_size=2).configure(**kw)
         check(f"{label} is refused", False)
     except NotImplementedError as e:
         check(f"{label} is refused", "graph model" in str(e))
-for label, f in (("a mismatched layer pair", lambda: dp.GraphFullPCN(dp.Linear(2, 4), dp.Linear(5, 1))),
+for label, f in (("a mismatched layer pair", lambda: dp.FullPCN(dp.Linear(2, 4), dp.Linear(5, 1))),
                  ("a wrong batch", lambda: net.predict(np.zeros((3, 2), np.float32))),
                  ("a configured network configured again", lambda: net.configure())):
     try:

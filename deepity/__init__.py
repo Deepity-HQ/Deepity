@@ -1,15 +1,32 @@
 """pydeepity: Python bindings for Deepity, a predictive-coding neural
-network library. Import network classes (e.g. `GraphFullPCN`, `GraphSimplePCN`)
+network library. Import network classes (e.g. `FullPCN`, `SimplePCN`)
 and architecture building blocks (`Linear`, `ReLU`, `Convolution`, ...)
 directly from `deepity`."""
 
 import os
+from importlib.machinery import EXTENSION_SUFFIXES
 from importlib.metadata import PackageNotFoundError, version
 
-# OpenMP reads these once, when the compiled module loads. One thread per core, packed together,
-# beat the OS's own placement by 20-35% on a hybrid CPU. A value the user set still wins.
-os.environ.setdefault("OMP_PLACES", "cores")
-os.environ.setdefault("OMP_PROC_BIND", "close")
+
+def _links_intel_openmp() -> bool:
+    """True when the compiled module is built against MKL, which brings Intel's OpenMP runtime."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    for suffix in EXTENSION_SUFFIXES:
+        path = os.path.join(here, "deepity" + suffix)
+        if os.path.exists(path):
+            with open(path, "rb") as f:
+                return b"libiomp5" in f.read(4 << 20)
+    return False
+
+
+# OpenMP reads these once, when the compiled module loads, and a value the user set still wins. With
+# libgomp, one thread per core packed together beat the OS's placement by 20-35% on a hybrid CPU. An MKL
+# build runs Intel's runtime next to libgomp, and both pin to the same cores: 2.3x slower, so it stays unpinned.
+if not _links_intel_openmp():
+    os.environ.setdefault("OMP_PLACES", "cores")
+    os.environ.setdefault("OMP_PROC_BIND", "close")
+    os.environ.setdefault("OMP_WAIT_POLICY", "PASSIVE")
+    os.environ.setdefault("GOMP_SPINCOUNT", "0")
 
 try:
     # Reads the installed distribution's metadata (pyproject.toml's
@@ -42,13 +59,13 @@ from ._backend import dy
 
 # Graph model: networks built from State/Edge objects (docs/graph-model.md)
 from .graph import Graph, Model as GraphNetwork, SGD, Adam, AdamW
-from .GraphConvolutionalPCN import GraphConvolutionalPCN
-from .GraphDKPPCN import GraphDKPPCN
-from .GraphFullPCN import GraphFullPCN
-from .GraphGaussSeidelPCN import GraphGaussSeidelPCN
-from .GraphSimpleConvolutionalPCN import GraphSimpleConvolutionalPCN
-from .GraphSequentialPCN import GraphSequentialPCN
-from .GraphSimplePCN import GraphSimplePCN
+from .ConvolutionalPCN import ConvolutionalPCN
+from .DKPPCN import DKPPCN
+from .FullPCN import FullPCN
+from .GaussSeidelPCN import GaussSeidelPCN
+from .SimpleConvolutionalPCN import SimpleConvolutionalPCN
+from .SequentialPCN import SequentialPCN
+from .SimplePCN import SimplePCN
 GraphModel = dy.GraphModel
 register_optimizer = dy.register_optimizer
 register_periodic = dy.register_periodic
@@ -75,13 +92,13 @@ dsigmoid = dy.dsigmoid
 
 
 __all__ = [
-    "GraphConvolutionalPCN",
-    "GraphDKPPCN",
-    "GraphFullPCN",
-    "GraphGaussSeidelPCN",
-    "GraphSimpleConvolutionalPCN",
-    "GraphSequentialPCN",
-    "GraphSimplePCN",
+    "ConvolutionalPCN",
+    "DKPPCN",
+    "FullPCN",
+    "GaussSeidelPCN",
+    "SimpleConvolutionalPCN",
+    "SequentialPCN",
+    "SimplePCN",
     "Graph",
     "GraphNetwork",
     "SGD",

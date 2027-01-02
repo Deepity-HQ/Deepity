@@ -1,4 +1,4 @@
-"""GraphGaussSeidelPCN: training, refusals, options, save and load."""
+"""GaussSeidelPCN: training, refusals, options, save and load."""
 import os
 import sys
 import tempfile
@@ -30,12 +30,12 @@ def layers(sizes, acts):
 S, A = [6, 8, 8, 3], ["tanh", "tanh", "linear"]
 HP = dict(learning_rate=5e-2, inference_rate=0.1, lmbda=1e-3)
 
-net = dp.GraphGaussSeidelPCN(dp.Linear(2, 16), dp.TanH(), dp.Linear(16, 1), batch_size=4)
+net = dp.GaussSeidelPCN(dp.Linear(2, 16), dp.TanH(), dp.Linear(16, 1), batch_size=4)
 try:
     net.train_step(np.zeros((4, 2), np.float32), np.zeros((4, 1), np.float32))
     check("training before configure() raises", False)
 except RuntimeError as e:
-    check("training before configure() raises", "GraphGaussSeidelPCN" in str(e))
+    check("training before configure() raises", "GaussSeidelPCN" in str(e))
 net.configure(learning_rate=0.05, inference_rate=0.1, lmbda=0.0, seed=1)
 check("the feedback matrix is a param the model saves", "E1" in net.model.spec["params"])
 e_before = net.model.raw.get_param("E1").copy()
@@ -57,8 +57,8 @@ g.connect(x0, h)
 g.connect(h, y, random_feedback=True)
 for label, f in (("random feedback with ePC", lambda: g.compile(2)),
                  ("random feedback with a scale", lambda: dp.Graph().connect(*(lambda q: (q.input(2), q.hidden(3)))(dp.Graph()), random_feedback=True, scale=2.0)),
-                 ("a mismatched layer pair", lambda: dp.GraphGaussSeidelPCN(dp.Linear(2, 4), dp.Linear(5, 1))),
-                 ("zero steps", lambda: dp.GraphGaussSeidelPCN(dp.Linear(2, 4), batch_size=2).configure().train_step(np.zeros((2, 2), np.float32), np.zeros((2, 4), np.float32), 0))):
+                 ("a mismatched layer pair", lambda: dp.GaussSeidelPCN(dp.Linear(2, 4), dp.Linear(5, 1))),
+                 ("zero steps", lambda: dp.GaussSeidelPCN(dp.Linear(2, 4), batch_size=2).configure().train_step(np.zeros((2, 2), np.float32), np.zeros((2, 4), np.float32), 0))):
     try:
         f()
         check(label + " raises", False)

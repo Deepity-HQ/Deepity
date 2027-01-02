@@ -1,4 +1,4 @@
-"""GaussSeidelPCN on the graph model: the same layer-list constructor and configure() call, compiled from a Graph."""
+"""GaussSeidelPCN: a layer-list constructor and a configure() call, compiled from a Graph."""
 
 from __future__ import annotations
 
@@ -9,22 +9,21 @@ import numpy.typing as npt
 
 from ._interop import InputArray
 from .graph import Graph
-from .GraphFullPCN import _OPTIMIZERS, GraphFullPCN
+from .FullPCN import _OPTIMIZERS, FullPCN
 from .layer import Activation, Layer
 
 
-class GraphGaussSeidelPCN(GraphFullPCN):
-    """GaussSeidelPCN built on `Graph`: feedback alignment with sequential settling sweeps.
+class GaussSeidelPCN(FullPCN):
+    """GaussSeidelPCN: feedback alignment with sequential settling sweeps.
 
     The error goes back to each hidden layer through a fixed random matrix E, never through W^T, and the weights
-    learn from errors recomputed after the last belief update. Hidden beliefs start at zero, or with
-    `projection=True` at the forward prediction (`GaussSeidelPCN.train_step_with_projection`); the class trains
-    that way only. `steps` counts the legacy Gauss-Seidel steps, and the graph runs `steps - 1` belief updates
-    from a zero start, because the first legacy update has no error to act on. Supported: cross-entropy, weight
+    learn from errors recomputed after the last belief update. Hidden beliefs start at zero, or at
+    the forward prediction with `projection=True`. `steps` counts Gauss-Seidel sweeps, and without projection the
+    graph runs `steps - 1` belief updates from a zero start, because the first sweep has no error to act on. Supported: cross-entropy, weight
     centering, the SGD/Adam/AdamW optimizers, CPU and CUDA (float32). `predict` is one forward pass.
     `train_step` returns the energy (`energy=False` turns it off), see `Graph.track_energy`.
 
-        net = GraphGaussSeidelPCN(Linear(2, 16), TanH(), Linear(16, 1), batch_size=4).configure(learning_rate=0.05)
+        net = GaussSeidelPCN(Linear(2, 16), TanH(), Linear(16, 1), batch_size=4).configure(learning_rate=0.05)
         net.train_step(X, Y, steps=20)
     """
 
@@ -43,7 +42,7 @@ class GraphGaussSeidelPCN(GraphFullPCN):
         projection: bool = False,
         seed: Optional[int] = None,
         energy: bool = True,
-    ) -> "GraphGaussSeidelPCN":
+    ) -> "GaussSeidelPCN":
         """Builds the graph and compiles it for `batch_size`. Returns the network."""
         if optimizer.upper() not in _OPTIMIZERS:
             raise ValueError(f"unknown optimizer '{optimizer}' (use SGD, ADAM or ADAMW)")

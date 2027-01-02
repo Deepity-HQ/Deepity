@@ -229,6 +229,53 @@ void CPUBackendT<T, AccumT>::MatMul(bool transA, bool transB, int M, int N, int 
 
 
 template <typename T, typename AccumT>
+bool CPUBackendT<T, AccumT>::SupportsPackedB() const noexcept
+{
+#ifdef DEEPITY_USE_MKL
+  return std::is_same_v<T, float>;
+#else
+  return false;
+#endif
+}
+
+template <typename T, typename AccumT>
+size_t CPUBackendT<T, AccumT>::PackedBFloats(int M, int N, int K) const noexcept
+{
+#ifdef DEEPITY_USE_MKL
+  if constexpr (std::is_same_v<T, float>)
+    return cblas_sgemm_pack_get_size(CblasBMatrix, M, N, K) / sizeof(float) + 16;
+#endif
+  (void)M, (void)N, (void)K;
+  return 0;
+}
+
+template <typename T, typename AccumT>
+void CPUBackendT<T, AccumT>::PackB(bool transB, int M, int N, int K, const T* B, int ldb,
+                                   T* packed) noexcept
+{
+#ifdef DEEPITY_USE_MKL
+  if constexpr (std::is_same_v<T, float>)
+    cblas_sgemm_pack(CblasRowMajor, CblasBMatrix, transB ? CblasTrans : CblasNoTrans, M, N, K, 1.0f, B,
+                     ldb, packed);
+#endif
+  (void)transB, (void)M, (void)N, (void)K, (void)B, (void)ldb, (void)packed;
+}
+
+template <typename T, typename AccumT>
+void CPUBackendT<T, AccumT>::MatMulPackedB(bool transA, int M, int N, int K, const T* A, int lda,
+                                           const T* packed, int ldb, AccumT beta, T* C,
+                                           int ldc) noexcept
+{
+#ifdef DEEPITY_USE_MKL
+  if constexpr (std::is_same_v<T, float>)
+    cblas_sgemm_compute(CblasRowMajor, transA ? CblasTrans : CblasNoTrans, CblasPacked, M, N, K, A, lda,
+                        packed, ldb, (float)beta, C, ldc);
+#endif
+  (void)transA, (void)M, (void)N, (void)K, (void)A, (void)lda, (void)packed, (void)ldb, (void)beta,
+      (void)C, (void)ldc;
+}
+
+template <typename T, typename AccumT>
 void CPUBackendT<T, AccumT>::SumRowsAccum(AccumT* dst, const T* src, size_t batchSize,
                                           size_t width) noexcept
 {

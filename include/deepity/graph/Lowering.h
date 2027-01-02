@@ -76,6 +76,9 @@ public:
   /// Emits dst = err * f'(x) for a state, from its activation when the backend can and from
   /// its pre-activation otherwise.
   void ErrorTimesDerivative(Phase phase, int state, const float* err, float* dst);
+  /// @brief True when the error at @p state needs no derivative (a linear prediction, no pooling), so it can
+  /// be read as it is instead of being copied into a scratch buffer.
+  bool ErrorIsItsOwnGradient(int state) const;
   float* Mu(int state) const;
   /// Non-input states in an order where every state comes after the states that predict it.
   const std::vector<int>& Order() const;

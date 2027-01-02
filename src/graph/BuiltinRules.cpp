@@ -291,6 +291,11 @@ void LowerSettle(Builder& b, bool ipc)
       needed = !spec.edges[i].temporal && spec.edges[i].dst == d && spec.edges[i].src != 0;
     if (!needed)
       continue;
+    if (b.ErrorIsItsOwnGradient(d))
+    {
+      local[d] = b.Error(d);
+      continue;
+    }
     local[d] = b.Temp(b.LocalElems(d));
     b.ErrorTimesDerivative(Phase::Settle, d, b.Error(d), local[d]);
   }

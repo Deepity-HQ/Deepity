@@ -1,8 +1,10 @@
-"""FullPCN on the graph model: the same layer-list constructor and configure() call, compiled from a Graph."""
+"""FullPCN: a layer-list constructor and a configure() call, compiled from a Graph."""
 
 from __future__ import annotations
 
 from typing import Optional
+
+import re
 
 import numpy as np
 import numpy.typing as npt
@@ -16,6 +18,28 @@ from .utils import _fit_with_progress, _resolve_steps
 _OPTIMIZERS = {"SGD": SGD, "ADAM": Adam, "ADAMW": AdamW}
 _UNSUPPORTED = {"use_bpc": "bidirectional PC", "bpc_alpha_gen": "bidirectional PC", "bpc_alpha_disc": "bidirectional PC",
                 "bpc_input_activation": "bidirectional PC"}
+
+
+_DIST = re.compile(r"(normal|uniform)\(\s*([-+0-9.eE]+)\s*,\s*([-+0-9.eE]+)\s*\)")
+
+
+def _check_dist(dist: str) -> None:
+    if dist != "normal" and not _DIST.fullmatch(dist):
+        raise ValueError(f"unknown dist '{dist}' (use 'normal', 'normal(mean,std)' or 'uniform(low,high)')")
+
+
+def _apply_dist(model: Model, dist: str, seed: int) -> None:
+    """Redraws every weight matrix except the output layer's from `dist`. The default 'normal' keeps the fan-in
+    scaled draw."""
+    match = _DIST.fullmatch(dist)
+    if not match:
+        return
+    rng = np.random.default_rng(seed)
+    a, b = float(match.group(2)), float(match.group(3))
+    weights = [(n, sh) for n, sh in model.spec["params"].items() if n[0] == "W"]
+    for name, shape in weights[:-1]:
+        draw = rng.normal(a, b, shape) if match.group(1) == "normal" else rng.uniform(a, b, shape)
+        model.raw.set_param(name, draw.astype(np.float32))
 
 
 def _split_architecture(architecture: tuple) -> list[tuple[Linear, str]]:
@@ -37,14 +61,14 @@ def _split_architecture(architecture: tuple) -> list[tuple[Linear, str]]:
     return pairs
 
 
-class GraphFullPCN:
-    """FullPCN built on `Graph`: direct feedback is always on, and the extras are `configure()` keywords.
+class FullPCN:
+    """FullPCN: direct feedback is always on, and the extras are `configure()` keywords.
 
     Supported: muPC scaling, residual connections, iPC, ePC, momentum settling, cross-entropy, weight centering,
     the SGD/Adam/AdamW optimizers, `feedback_through_optimizer`, CPU and CUDA (float32). Bidirectional PC raises
     NotImplementedError. The compiled `GraphModel` is `net.model.raw`.
 
-        net = GraphFullPCN(Linear(2, 16), TanH(), Linear(16, 1), batch_size=4).configure(learning_rate=0.1)
+        net = FullPCN(Linear(2, 16), TanH(), Linear(16, 1), batch_size=4).configure(learning_rate=0.1)
         net.train_step(X, Y, inference_steps=20)
     """
 
@@ -77,15 +101,14 @@ class GraphFullPCN:
         dist: str = "normal",
         energy: bool = True,
         **unsupported,
-    ) -> "GraphFullPCN":
+    ) -> "FullPCN":
         """Builds the graph and compiles it for `batch_size`. Returns the network."""
         for key, value in unsupported.items():
             if key not in _UNSUPPORTED:
                 raise TypeError(f"configure() got an unexpected keyword argument '{key}'")
             if value:
                 raise NotImplementedError(f"{_UNSUPPORTED[key]} is not available on the graph model yet.")
-        if dist != "normal":
-            raise NotImplementedError("only dist='normal' is available on the graph model.")
+        _check_dist(dist)
         for name, value in (("optimizer", optimizer), ("psi_optimizer", psi_optimizer)):
             if value.upper() not in _OPTIMIZERS:
                 raise ValueError(f"unknown {name} '{value}' (use SGD, ADAM or ADAMW)")
@@ -116,6 +139,7 @@ class GraphFullPCN:
         self._learning_rate = learning_rate
         self.model = g.compile(self.batch_size, optimizer=_OPTIMIZERS[optimizer.upper()](lr=learning_rate, decay=lmbda),
                                device=self.device, seed=0 if seed is None else seed)
+        _apply_dist(self.model, dist, 0 if seed is None else seed)
         return self
 
     def train_step(self, X: InputArray, Y: InputArray, inference_steps: int = 1) -> Optional[float]:
@@ -136,7 +160,7 @@ class GraphFullPCN:
 
     def fit(self, X: InputArray, Y: InputArray, epochs: int, inference_steps: int = 1, initial_lr: Optional[float] = None,
             decay_rate: float = 1.0, shuffle: bool = True, seed: Optional[int] = None, verbose: bool = True,
-            steps: Optional[int] = None) -> "GraphFullPCN":
+            steps: Optional[int] = None) -> "FullPCN":
         """Trains for several epochs over X and Y, in batches of `batch_size`."""
         self._configured()
         _fit_with_progress(self, to_numpy(X, np.float32), to_numpy(Y, np.float32), epochs,

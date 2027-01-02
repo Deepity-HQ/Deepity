@@ -244,7 +244,7 @@ jobs:
           OMP_WAIT_POLICY: PASSIVE
           GOMP_SPINCOUNT: "0"
         run: |
-          python tests/pyGraphFullPCNVerify.py
+          python tests/pyFullPCNVerify.py
           python tests/pyGraphObjectsVerify.py
           python tests/pyGraphModelFileVerify.py
 

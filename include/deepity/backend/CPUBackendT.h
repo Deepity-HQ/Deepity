@@ -58,6 +58,11 @@ public:
 
   void MatMul(bool transA, bool transB, int M, int N, int K, AccumT alpha, const T* A, int lda,
               const T* B, int ldb, AccumT beta, T* C, int ldc) noexcept override;
+  bool SupportsPackedB() const noexcept override;
+  size_t PackedBFloats(int M, int N, int K) const noexcept override;
+  void PackB(bool transB, int M, int N, int K, const T* B, int ldb, T* packed) noexcept override;
+  void MatMulPackedB(bool transA, int M, int N, int K, const T* A, int lda, const T* packed, int ldb,
+                     AccumT beta, T* C, int ldc) noexcept override;
 
   void SumRows(T* dst, const T* src, size_t batchSize, size_t width) noexcept override;
   void CenterRows(T* buf, size_t rows, size_t cols) noexcept override;
